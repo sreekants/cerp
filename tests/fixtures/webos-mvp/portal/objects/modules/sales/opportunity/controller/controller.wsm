@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>Opportunity Library</Description>	
+	<ClassID>15AE143D-487B-465D-A1D3-719342440B31</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Opportunity</Model>
+	<ModelDefaults>team_id=0,project_id=0,lead_id=0,is_new=0,is_late=0,is_ontrack=0,is_risk=0,icon_flags=0,link,image,color,product_id,rating,district,state,country</ModelDefaults>
+	<DataSource>crm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships>OwnsMany:Activity,OwnsMany:OpportunityReminder</Relationships>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

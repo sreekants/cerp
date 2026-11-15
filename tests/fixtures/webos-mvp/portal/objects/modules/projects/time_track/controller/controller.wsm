@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>TimeTrack Library</Description>	
+	<ClassID>C5638F40-7F90-40CE-B518-F14529D4F662</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>TimeTrack</Model>	
+	<ModelDefaults>category,color</ModelDefaults>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>pm</DataSource>	
+</WebServiceManifest>

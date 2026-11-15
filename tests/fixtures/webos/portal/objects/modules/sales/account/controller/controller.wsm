@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>Account Library</Description>	
+	<ClassID>B9761924-1F7C-49DE-B737-3E861B4117FF</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Account</Model>	
+	<ModelDefaults>gl_account=0,metadata,color,rating,tax_code</ModelDefaults>	
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<DataSource>crm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Relationships></Relationships>
+</WebServiceManifest>

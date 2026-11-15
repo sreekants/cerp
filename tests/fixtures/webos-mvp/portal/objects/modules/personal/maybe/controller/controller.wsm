@@ -1,0 +1,8 @@
+<WebServiceManifest>	
+	<Description>Maybe Library</Description>	
+	<ClassID>AE981913-BB03-4D06-A171-28FA30F9E047</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>PersonalMaybe</Model>	
+	<ModelDefaults>sort_order=0,next_action,waiting_on</ModelDefaults>	
+	<DataSource>personal</DataSource>	
+</WebServiceManifest>

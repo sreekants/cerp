@@ -60,7 +60,7 @@ runner uses the Claude Agent SDK (`claude-agent-sdk`, optional extra `runner`). 
 
 - **SQL:** identifiers only from the registry, values only as `?` parameters. Never build SQL with f-strings (MPC001-008, MPC001-065).
 - **Read-only by default:** read tools use `mode=ro` connections; keep write transactions short (`BEGIN IMMEDIATE`, no `await` inside) (MPC001-162).
-- **No deletes:** persona-reachable code never issues `DELETE`; use the model's soft-delete state (MPC002-044, MPC001-163). One exception: unlinking a contact from a project deletes its `project_contacts` row (decision 0004); the guardrail lint allows that exact statement in `crm_write.py` only.
+- **No deletes:** persona-reachable code never issues `DELETE`; use the model's soft-delete state (MPC002-044, MPC001-163). One exception: unlinking a contact from a project deletes its `project_contacts` row (decision 0004); the guardrail lint allows that exact statement in `crm_write.py` only. Deleting a dms reference or note (MPC001-287) is a soft delete that also erases the row's content, so it cannot be undone; it needs a confirmation token (`cerp.protocol.confirm`).
 - **Never change webos schemas** except through a reviewed migration (MPC001-166). The C++ web UI writes the same files.
 - **Authorization** goes through one function and must be equal to or stricter than webos (MPC001-061, MPC002-007). Fail closed.
 - **Drafts first:** nothing a persona creates is sent or finalised without an approval record (MPC002-045, MPC002-071).

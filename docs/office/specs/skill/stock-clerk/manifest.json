@@ -1,0 +1,119 @@
+{
+  "name": "stock-clerk",
+  "version": "0.1.0",
+  "description": "Tracks inventory levels, records goods received and shipped, surfaces reorder signals, runs cycle counts, and handles stock-take variances.",
+  "service_account": {
+    "user_name": "skill.stockclerk",
+    "first_name": "Stock",
+    "last_name": "Clerk",
+    "email": "skill.stockclerk@local",
+    "groups": ["Enterprise.Distribution.Clerk"]
+  },
+  "required_rights": [
+    "Product.View", "Product.List",
+    "InventoryItem.Add", "InventoryItem.Edit", "InventoryItem.View", "InventoryItem.List",
+    "Storage.View", "Storage.List",
+    "Warehouse.View", "Warehouse.List",
+    "ItemRequest.Add", "ItemRequest.Edit", "ItemRequest.View", "ItemRequest.List",
+    "ItemRequirement.Add", "ItemRequirement.Edit", "ItemRequirement.View", "ItemRequirement.List",
+    "PurchaseOrderDetail.View", "PurchaseOrderDetail.List",
+    "SalesOrderDetail.View", "SalesOrderDetail.List",
+    "Bom.View", "Bom.List"
+  ],
+  "denied_rights": [
+    "InventoryItem.Delete",
+    "Product.Add", "Product.Edit", "Product.Delete",
+    "PurchaseOrder.Add", "PurchaseOrder.Edit", "PurchaseOrder.Delete",
+    "SalesOrder.Add", "SalesOrder.Edit", "SalesOrder.Delete",
+    "Storage.Add", "Storage.Edit", "Storage.Delete",
+    "Warehouse.Add", "Warehouse.Edit", "Warehouse.Delete",
+    "Payment.Add", "Payment.View",
+    "Account.Edit",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.AddPrivilege"
+  ],
+  "queues_publish": [
+    "inventory.low_stock",
+    "inventory.received",
+    "inventory.shipped",
+    "inventory.variance.detected",
+    "inventory.daily.summary"
+  ],
+  "queues_subscribe": [
+    "procurement.purchase_order.delivery_arrived",
+    "sales.sales_order.shipping_requested",
+    "support.return.received"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "stock.daily_low_stock_sweep",
+      "cron": "0 6 * * *",
+      "description": "Walk reorder_level vs current quantity; publish inventory.low_stock per SKU below threshold."
+    },
+    {
+      "name": "stock.weekly_cycle_count",
+      "cron": "0 8 * * 1",
+      "description": "Sample 5% of SKUs and post a cycle-count task to a worker's personal_waitings."
+    },
+    {
+      "name": "stock.monthly_aging",
+      "cron": "0 7 1 * *",
+      "description": "Flag SKUs with no movement in 90+ days for review."
+    },
+    {
+      "name": "stock.daily_summary",
+      "cron": "0 18 * * *",
+      "description": "End-of-day on-hand and movement digest published to inventory.daily.summary."
+    }
+  ],
+  "audit_categories": ["inventories"],
+  "preferences": {
+    "default_receive_storage": {
+      "type": "integer",
+      "default": null,
+      "description": "Default storage_id to receive into when not specified. Required at install."
+    },
+    "default_returns_storage": {
+      "type": "integer",
+      "default": null,
+      "description": "Default storage_id for customer returns."
+    },
+    "variance_threshold": {
+      "type": "real",
+      "default": 0.05,
+      "description": "Fraction of on-hand value above which a stock-take variance requires approval."
+    },
+    "writeoff_per_item_threshold": {
+      "type": "real",
+      "default": 50.0,
+      "description": "Per-item writeoff value above which a scrap or damage entry requires approval."
+    },
+    "cycle_count_sample_pct": {
+      "type": "real",
+      "default": 0.05,
+      "description": "Fraction of SKUs sampled by the weekly cycle count."
+    },
+    "aging_days": {
+      "type": "integer",
+      "default": 90,
+      "description": "Days of no movement before a SKU is flagged in the monthly aging report."
+    }
+  },
+  "tier_2_modules": ["scm"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"],
+  "schema_quirks": {
+    "scm.IDX_STORAGES_WAREHOUSE": "Index is defined on storages.description instead of storages.warehouse_id, likely a fat-finger error. Queries joining storages on warehouse_id will table-scan until this is dropped and recreated against the correct column.",
+    "scm.product_categories.short_name": "DEFAULT 'NULL' (literal four-character string, not SQL NULL). Tools must coerce values equal to 'NULL' to null on read.",
+    "scm.product_categories.description": "DEFAULT 'NULL'. Same coercion required.",
+    "scm.product_categories.parent_id": "DEFAULT 'NULL' on an INTEGER column. Same coercion required.",
+    "scm.product_categories.avg_cost": "DEFAULT 'NULL' on a FLOAT column. Same coercion required."
+  },
+  "introspection_filter": {
+    "exclude_table_pattern": "*_ALTER_BACKUP_*",
+    "known_backup_tables": [
+      "item_requirements_ALTER_BACKUP_1779102547",
+      "bom_details_ALTER_BACKUP_1779102953",
+      "bom_details_ALTER_BACKUP_1779102967"
+    ]
+  }
+}

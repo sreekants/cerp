@@ -1,0 +1,13 @@
+<WebServiceManifest>	
+	<Description>Activity Library</Description>	
+	<ClassID>663197F7-B93B-44B4-AC9E-401A00BBFDD3</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Activity</Model>	
+	<ModelDefaults>color</ModelDefaults>	
+	<DataSource>crm</DataSource>	
+	<TimezoneContext>Cookie:OTMZ</TimezoneContext>
+	<ConvertTimeFields>start_date,end_date,remind_at</ConvertTimeFields>
+	<Preloaded>false</Preloaded>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

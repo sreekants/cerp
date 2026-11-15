@@ -1,0 +1,7 @@
+<WebServiceManifest>	
+	<Description>Asset Library</Description>	
+	<WSIDL>controller.wsidl</WSIDL>	
+	<Type>Script</Type>	
+	<Language>JScript</Language>	
+	<Source>controller.js</Source>
+</WebServiceManifest>

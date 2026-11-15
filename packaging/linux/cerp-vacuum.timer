@@ -1,0 +1,13 @@
+# When to reclaim space in the webos dms database (MPC001-287 requirement 12). The interval is this file's
+# OnCalendar, not code: change it here (or with `systemctl edit cerp-vacuum.timer`).
+
+[Unit]
+Description=cerp: reclaim free space in the webos dms database, weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>User Library</Description>	
+	<ClassID>9533A3FB-ED6C-4541-AFFB-91D3CA65964B</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>User</Model>	
+	<ModelDefaults>last_login_time=0</ModelDefaults>	
+	<DataSource>security</DataSource>	
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Relationships>OwnsMany:Membership,OwnsMany:Preference</Relationships>
+</WebServiceManifest>

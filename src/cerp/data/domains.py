@@ -109,6 +109,13 @@ class DomainDirectory:
                 found = self._map.get(low)
             return found
 
+    def guids(self) -> list[str]:
+        """The GUIDs of every enabled domain, freshly read (for maintenance jobs that visit each domain)."""
+        now = self._clock()
+        with self._lock:
+            self._refresh(now, if_changed=False)
+            return sorted(set(self._map.values()))
+
     def database_dir(self, guid: str) -> Path:
         """``<domain_root>/<G[0]>/<G[1]>/<GUID>/db``, the GUID upper-case (``ResolveDomainDirectory``)."""
         g = guid.strip().upper()

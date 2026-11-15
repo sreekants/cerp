@@ -1,0 +1,111 @@
+{
+  "name": "hr-assistant",
+  "version": "0.1.0",
+  "description": "Maintains employee records, captures payroll inputs, validates and routes time-off requests, keeps the skills matrix current, and surfaces probation, anniversary, and document-renewal reminders.",
+  "service_account": {
+    "user_name": "skill.hr",
+    "first_name": "HR",
+    "last_name": "Skill",
+    "email": "skill.hr@local",
+    "groups": ["Enterprise.HumanResource.Clerk"]
+  },
+  "required_rights": [
+    "Employee.View", "Employee.List", "Employee.Edit",
+    "EmployeePosition.View", "EmployeePosition.List",
+    "PayrollEntry.Add", "PayrollEntry.Edit", "PayrollEntry.View", "PayrollEntry.List",
+    "Holiday.View", "Holiday.List",
+    "HolidayDate.View", "HolidayDate.List",
+    "Skill.Add", "Skill.Edit", "Skill.View", "Skill.List",
+    "SkillsMatrix.Add", "SkillsMatrix.Edit", "SkillsMatrix.View", "SkillsMatrix.List",
+    "Team.View", "Team.List"
+  ],
+  "denied_rights": [
+    "Employee.Add", "Employee.Delete",
+    "PayrollEntry.Delete",
+    "Skill.Delete", "SkillsMatrix.Delete",
+    "Holiday.Add", "Holiday.Edit", "Holiday.Delete",
+    "HolidayDate.Add", "HolidayDate.Edit", "HolidayDate.Delete",
+    "EmployeePosition.Add", "EmployeePosition.Edit", "EmployeePosition.Delete",
+    "Payment.Add", "Payment.Edit", "Payment.View", "Payment.List", "Payment.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "hr.timeoff.requested",
+    "hr.payroll.period.ready",
+    "hr.lifecycle.event",
+    "hr.skills.gap"
+  ],
+  "queues_subscribe": [
+    "customer.message.received",
+    "project.skill.required",
+    "support.ticket.assigned"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "hr.daily_lifecycle_sweep",
+      "cron": "0 7 * * *",
+      "description": "Check every active employee for birthdays, work anniversaries, probation completion, and document expirations due within the configured lead times."
+    },
+    {
+      "name": "hr.payroll_period_close",
+      "cron": "0 16 * * 5",
+      "description": "Aggregate payroll_entries per employee for the closing period, flag anomalies, and post the summary to the owner for sign-off. Fires weekly and self-skips unless the date falls on a boundary of payroll_period_days."
+    },
+    {
+      "name": "hr.weekly_skills_review",
+      "cron": "0 8 * * 1",
+      "description": "Match the skills matrix against active project requirements and surface gaps."
+    }
+  ],
+  "audit_categories": [],
+  "preferences": {
+    "annual_vacation_entitlement_hours": {
+      "type": "real",
+      "default": 120.0,
+      "description": "Default annual vacation entitlement in hours, used to compute remaining balance. Overridden per employee where an employee-level preference row exists."
+    },
+    "annual_sick_entitlement_hours": {
+      "type": "real",
+      "default": 40.0,
+      "description": "Default annual paid sick entitlement in hours, used to flag overruns for owner review."
+    },
+    "standard_day_hours": {
+      "type": "real",
+      "default": 8.0,
+      "description": "Hours booked for a whole-day absence when the employee does not state a duration."
+    },
+    "payroll_period_days": {
+      "type": "integer",
+      "default": 14,
+      "description": "Length of a pay period in days. Determines the boundaries the payroll close aggregates over."
+    },
+    "overtime_hours_review_threshold": {
+      "type": "real",
+      "default": 10.0,
+      "description": "Overtime hours in a single pay period above which the entry is surfaced to the owner for review."
+    },
+    "probation_period_days": {
+      "type": "integer",
+      "default": 90,
+      "description": "Days from start_date to probation completion."
+    },
+    "probation_notice_lead_days": {
+      "type": "integer",
+      "default": 7,
+      "description": "Days before probation completion that the lifecycle sweep raises a review reminder."
+    },
+    "document_renewal_lead_days": {
+      "type": "integer",
+      "default": 30,
+      "description": "Days before a work permit or other tracked document expires that the lifecycle sweep raises a renewal reminder."
+    },
+    "confidence_threshold": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum confidence in the employee, date, and entry-type resolution before any payroll or time-off write."
+    }
+  },
+  "tier_2_modules": ["hrm", "org"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

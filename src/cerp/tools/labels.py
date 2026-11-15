@@ -41,6 +41,14 @@ PROJECT_STAGE: Final = {
 }
 PROJECT_FINISHED: Final = (610000, 700000, 900000)
 
+# OPTIONS.REFERENCE.TYPE, stored in dms.resources.type (docs/webos/lang, dms.INSTRUCTIONS.md §4 rule 4).
+REFERENCE_TYPE: Final = {
+    1000: "Web Page", 1002: "Blog", 1003: "Internet Article", 2004: "Newspaper Article",
+    2008: "Marketing Literature", 2010: "Brochures", 2106: "Research Paper (Public)",
+    2107: "Research Paper (Commercial)", 2109: "Competitive Research", 2201: "Book", 3010: "Spreadsheet",
+    3011: "Document", 3012: "Software (Free)", 3013: "Software (Commercial)",
+}  # fmt: skip
+
 # OPTIONS.PRIORITY: todo_lists.priority, tickets.priority, opportunities.priority (9 = most urgent).
 PRIORITY: Final = {9: "Critical", 7: "High", 5: "Medium", 1: "Low"}
 

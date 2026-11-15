@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>Contact Library</Description>	
+	<ClassID>C92C5992-E2AA-47EE-AE08-388E6AB4C88C</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Contact</Model>	
+	<ModelDefaults>category,color,status=1000,skype,twitter,linkedin,import_source</ModelDefaults>
+	<DataSource>crm</DataSource>	
+	<Relationships>OwnsA:ContactDetail</Relationships>
+	<Preloaded>false</Preloaded>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>Ticket Library</Description>	
+	<ClassID>DDA807DE-9E64-4DC3-A794-62B55B524F76</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Ticket</Model>	
+	<ModelDefaults>modification_time=0,case_id=0,map_url,account_id=0,service_id=0,location_id=0,urgency=0,color,email</ModelDefaults>
+	<DataSource>im</DataSource>
+	<Preloaded>false</Preloaded>
+	<Relationships></Relationships>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

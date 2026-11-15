@@ -1,0 +1,95 @@
+{
+  "name": "asset-facilities",
+  "version": "0.1.0",
+  "description": "Maintains the physical asset register and its subtype records, schedules preventive maintenance, books and resolves asset reservations, and dispatches work orders for repairs.",
+  "service_account": {
+    "user_name": "skill.assets",
+    "first_name": "Assets",
+    "last_name": "Skill",
+    "email": "skill.assets@local",
+    "groups": ["Enterprise.Infrastructure.Clerk"]
+  },
+  "required_rights": [
+    "Asset.View", "Asset.List", "Asset.Edit",
+    "AssetClass.View", "AssetClass.List",
+    "AssetReservation.Add", "AssetReservation.Edit", "AssetReservation.View", "AssetReservation.List",
+    "Equipment.Add", "Equipment.Edit", "Equipment.View", "Equipment.List",
+    "Vehicle.Add", "Vehicle.Edit", "Vehicle.View", "Vehicle.List",
+    "Tool.Add", "Tool.Edit", "Tool.View", "Tool.List",
+    "Facility.Add", "Facility.Edit", "Facility.View", "Facility.List",
+    "Infrastructure.Add", "Infrastructure.Edit", "Infrastructure.View", "Infrastructure.List",
+    "Assembly.Add", "Assembly.Edit", "Assembly.View", "Assembly.List",
+    "WorkOrder.Add", "WorkOrder.Edit", "WorkOrder.View", "WorkOrder.List",
+    "Location.View", "Site.View", "Subdivision.View", "Subdivision.List"
+  ],
+  "denied_rights": [
+    "Asset.Add", "Asset.Delete",
+    "AssetClass.Add", "AssetClass.Edit", "AssetClass.Delete",
+    "AssetReservation.Delete",
+    "Equipment.Delete", "Vehicle.Delete", "Tool.Delete",
+    "Facility.Delete", "Infrastructure.Delete", "Assembly.Delete",
+    "WorkOrder.Delete",
+    "Location.Add", "Location.Edit", "Location.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "asset.service.due",
+    "asset.reservation.confirmed",
+    "asset.reservation.conflict",
+    "asset.work_order.created",
+    "asset.monthly.digest"
+  ],
+  "queues_subscribe": [
+    "customer.message.received",
+    "support.ticket.physical",
+    "procurement.asset.received"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "assets.daily_service_sweep",
+      "cron": "0 6 * * *",
+      "description": "Find assets whose next_service_date falls within service_window_days and create work orders for them."
+    },
+    {
+      "name": "assets.weekly_reservation_sweep",
+      "cron": "0 7 * * 1",
+      "description": "Surface unused reservations that should be released, assets booked beyond their expiry_date, and assets with no movement records for a physical location confirmation."
+    },
+    {
+      "name": "assets.monthly_health",
+      "cron": "0 7 1 * *",
+      "description": "List assets past their expected life, those with a high failure_cost_factor, and reservations against actual utilization."
+    }
+  ],
+  "audit_categories": ["incidents"],
+  "preferences": {
+    "service_window_days": {
+      "type": "integer",
+      "default": 14,
+      "description": "Days ahead of next_service_date within which the daily sweep raises a work order."
+    },
+    "reservation_lead_time_hours": {
+      "type": "integer",
+      "default": 24,
+      "description": "Minimum notice for a self-service booking; shorter requests go to the owner's inbox."
+    },
+    "asset_match_confidence": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum confidence when resolving a free-text asset description before any write."
+    },
+    "block_booking_when_service_overdue": {
+      "type": "boolean",
+      "default": true,
+      "description": "Refuse reservations on assets whose next_service_date has passed unless the owner overrides."
+    },
+    "failure_cost_factor_threshold": {
+      "type": "real",
+      "default": 1.5,
+      "description": "failure_cost_factor above which an asset is reported as a replacement candidate in the monthly digest."
+    }
+  },
+  "tier_2_modules": ["am", "loc", "im"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

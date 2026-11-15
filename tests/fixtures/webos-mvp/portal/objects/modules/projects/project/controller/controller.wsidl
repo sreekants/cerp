@@ -1,0 +1,38 @@
+
+interface Project
+{
+	long	Add( string Name, long TemplateId, string Description, long OwnerID, long ParentProjectID, long IdeaID, long TeamID, time Start, time End, double Budget, int Stage, double Risk, double Return );
+	long	AddIdea( string Name, long TemplateId, string Description, long OwnerID );
+	long	AddSubProject( string Name, long TemplateId, string Description, long OwnerID, long ParentProjectID );
+	void	Delete( string idList );
+	void	Close( long id );
+	void	Update( long id,  string Name, string Description, string NextAction, long Stage, time Start, time End, double Budget, double Risk, double Return );
+	xml		ToXML( long id );
+
+	long	GetCount();
+
+	string	GetObjectList( string type );
+	long	GetID( string description );
+	string	GetDescription( long id );
+	void	SetDescription( long id,  string Description );
+
+	string	GetName( long id );
+	void	SetName( long id, string Name );
+	time	GetExpectedEndDate( long id );
+	void	SetExpectedEndDate( long id, time ExpectedEndDate );
+	long	GetStage( long id );
+	void	SetStage( long id, long Stage );
+	string	GetNextAction( long id );
+	void	SetNextAction( long id, string NextAction );
+	float	GetBudget( long id );
+	void	SetBudget( long id, float Budget );
+	float	GetProbability( long id );
+	void	SetProbability( long id, float Probability );
+	long	GetTeamMemberId( long id );
+	void	SetTeamMemberId( long id, long TeamMemberId );
+	long	GetTeamId( long id );
+	void	SetTeamId( long id, long TeamId );
+	void	SetAccountId( long id, long AccountId );
+	void	SetOwner( long id, long OwnerId, string Owner );
+};
+

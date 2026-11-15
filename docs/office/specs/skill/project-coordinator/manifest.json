@@ -1,0 +1,106 @@
+{
+  "name": "project-coordinator",
+  "version": "0.2.0",
+  "description": "Maintains project schedules, todo lists, and milestones, captures meeting outcomes into assigned action items, surfaces late and at-risk work on the owner's inbox, and produces weekly per-project digests.",
+  "service_account": {
+    "user_name": "skill.pmo",
+    "first_name": "Project Coordinator",
+    "last_name": "Skill",
+    "email": "skill.pmo@local",
+    "groups": ["Enterprise.Development.Clerk"]
+  },
+  "required_rights": [
+    "Project.View", "Project.Edit",
+    "ProjectActivity.Add", "ProjectActivity.Edit", "ProjectActivity.View", "ProjectActivity.List",
+    "TodoList.Add", "TodoList.Edit", "TodoList.View", "TodoList.List",
+    "TodoListItem.Add", "TodoListItem.Edit", "TodoListItem.View", "TodoListItem.List",
+    "Milestone.Add", "Milestone.Edit", "Milestone.View", "Milestone.List",
+    "TimeTrack.View",
+    "Meeting.Add", "Meeting.Edit", "Meeting.View", "Meeting.List",
+    "Note.Add", "Note.Edit", "Note.View", "Note.List",
+    "Message.Add", "Message.Edit", "Message.View", "Message.List",
+    "Comment.Add", "Comment.Edit", "Comment.View", "Comment.List",
+    "Resource.Add", "Resource.Edit", "Resource.View", "Resource.List"
+  ],
+  "denied_rights": [
+    "Project.Add", "Project.Delete",
+    "ProjectActivity.Delete",
+    "TodoList.Delete",
+    "TodoListItem.Delete",
+    "Milestone.Delete",
+    "TimeTrack.Add", "TimeTrack.Edit", "TimeTrack.Delete",
+    "Meeting.Delete",
+    "Note.Delete",
+    "Message.Delete",
+    "Comment.Delete",
+    "Resource.Delete",
+    "Account.Add", "Account.Edit", "Account.View", "Account.List", "Account.Delete",
+    "Payment.Add", "Payment.Edit", "Payment.View", "Payment.List", "Payment.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "project.todo.assigned",
+    "project.milestone.at_risk",
+    "project.late.items",
+    "project.meeting.action_items",
+    "project.weekly.digest"
+  ],
+  "queues_subscribe": [
+    "meeting.captured",
+    "email.task.detected",
+    "support.escalation.project_impact"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "pmo.morning_sweep",
+      "cron": "0 7 * * *",
+      "description": "Daily: for every active project, find late todo_list_items and milestones, compute risk on todo_lists.is_risk, and write a personal_waitings per project owner."
+    },
+    {
+      "name": "pmo.weekly_digest",
+      "cron": "0 17 * * 5",
+      "description": "Fridays: per project, summarize completed work, what is next, and what is blocked; post to personal_diary_entries and publish project.weekly.digest."
+    },
+    {
+      "name": "pmo.meeting_followup",
+      "cron": "0 23 * * *",
+      "description": "Nightly: for any meeting created in the last 24 hours, ensure every action item has been written to a todo list and assigned."
+    }
+  ],
+  "audit_categories": ["projects", "dms"],
+  "preferences": {
+    "deadline_tolerance_days": {
+      "type": "integer",
+      "default": 2,
+      "description": "Days a date may move under a routine confirmation. A larger slip is escalated to the project owner as a scope change."
+    },
+    "reassignments_per_day_cap": {
+      "type": "integer",
+      "default": 3,
+      "description": "Maximum todo reassignments the skill may make in one day before approval is required."
+    },
+    "match_confidence_threshold": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum confidence when matching a free-text progress report or an assignee name to a record before writing."
+    },
+    "risk_lead_time_days": {
+      "type": "integer",
+      "default": 3,
+      "description": "Buffer subtracted from remaining calendar days when deciding whether an item or milestone is at risk."
+    },
+    "morning_sweep_time": {
+      "type": "string",
+      "default": "07:00",
+      "description": "Local time the daily late-and-at-risk sweep runs. Overrides the cron default if set."
+    },
+    "weekly_digest_day": {
+      "type": "string",
+      "default": "friday",
+      "description": "Day of the week the per-project status digest is produced."
+    }
+  },
+  "tier_2_modules": ["pm", "dms"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

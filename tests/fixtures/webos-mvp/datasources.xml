@@ -1,0 +1,148 @@
+<!-- 
+/////////////////////////////////////////////////////////////////////////////////////////
+// File name        : datasources.xml
+// Function         : Sample configuration file for datasources
+//
+// Modification History :
+//		cre		sks 		7/4/05		original code
+//
+// Copyright (c) 2005 Digitallattice, Inc.
+//
+//	Notes: This file defines the set of data sources available to web applications 
+//    on the Orange Application Server. To use this file, add datasource entries 
+//    below, and copy this file to your 'sys/config' directory under your 'Inetpub'.
+//	
+/////////////////////////////////////////////////////////////////////////////////////////
+-->
+<DataSources>
+	<Sources>
+		<DataSource>
+			<Name>security</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/security.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>org</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/org.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>pm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/pm.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>crm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/crm.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>log</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/log.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>mail</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/mail.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>scm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/scm.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>cfm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/cfm.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>hrm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/hrm.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>am</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/am.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>loc</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/loc.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>personal</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/personal.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>im</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/im.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>dms</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/dms.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>mm</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/mm.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>rpt</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/rpt.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>workflow</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/wflo.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>proc</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/proc.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>cms</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/cms.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>langdb</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/lang.en.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>registry</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/registry.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>eim</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/eim.s3db</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>ui</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/ui.s3db</ConnectString>
+		</DataSource>
+
+		<DataSource>
+			<Name>helpdb</Name>
+			<ConnectString>DRIVER={MySQL};uid=root;pwd=3ducat3m3;server=localhost;database=support;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>marketplace</Name>
+			<ConnectString>DRIVER={MySQL};uid=root;pwd=3ducat3m3;server=localhost;database=marketplace;</ConnectString>
+		</DataSource>
+
+		<DataSource>
+			<Name>ndxmail</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DBROOT)/ndxmail.s3db</ConnectString>
+		</DataSource>
+		
+
+		<DataSource>
+			<Name>system.nodedb</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DOMAINROOT)/nodedb.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>system.clusterdb</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DOMAINROOT)/clusterdb.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>system.syslogdb</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DOMAINROOT)/syslog.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>system.billingdb</Name>
+			<ConnectString>DRIVER={SQLite};DBQ=$(DOMAINROOT)/billing.s3db;</ConnectString>
+		</DataSource>
+		<DataSource>
+			<Name>iot</Name>
+			<ConnectString>DRIVER={PostgreSQL};uid=cortex;pwd=C0rt3x!@#;server=13.229.74.81;database=bluegrid_eam;</ConnectString>
+		</DataSource>
+	</Sources>
+</DataSources>	

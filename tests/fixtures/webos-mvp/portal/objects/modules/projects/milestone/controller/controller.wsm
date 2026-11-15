@@ -1,0 +1,12 @@
+	<WebServiceManifest>	
+	<Description>Model Library</Description>	
+	<ClassID>863DCF6D-008C-4A4E-8A75-F1C911C1BA46</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Milestone</Model>	
+	<ModelDefaults>category,assigned_to=0,sort_order=0,completion=0,weightage=0,description,milestone_type=1,comments,color</ModelDefaults>
+	<TimezoneContext>Cookie:OTMZ</TimezoneContext>
+	<ConvertTimeFields>due_date</ConvertTimeFields>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>pm</DataSource>	
+</WebServiceManifest>

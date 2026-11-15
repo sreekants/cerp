@@ -23,13 +23,14 @@ from cerp.data.tenants import TenantDatabases
 from cerp.protocol.cursors import CursorSigner
 from cerp.protocol.killswitch import KillSwitch
 from cerp.protocol.scopes import ScopePolicy
-from cerp.tools import crm, crm_write, personal, personal_write, pm, pm_write
+from cerp.tools import crm, crm_write, dms, dms_write, personal, personal_write, pm, pm_write
 from cerp.tools.context import Guard, Reads, Registrar, ToolContext, check_reads
 
 PackRegister = Callable[[Registrar, ToolContext], None]
 PACKS: Final[dict[str, tuple[PackRegister, Reads, tuple[Guard, ...]]]] = {
     "pm": (pm.register, pm.READS, pm.GUARDS),
     "crm": (crm.register, crm.READS, crm.GUARDS),
+    "dms": (dms.register, dms.READS, dms.GUARDS),  # MPC001-287
     "personal": (
         personal.register,
         personal.READS,
@@ -39,6 +40,7 @@ PACKS: Final[dict[str, tuple[PackRegister, Reads, tuple[Guard, ...]]]] = {
     "pm_write": (pm_write.register, pm_write.READS, pm_write.GUARDS),
     "personal_write": (personal_write.register, personal_write.READS, ()),
     "crm_write": (crm_write.register, crm_write.READS, crm_write.GUARDS),  # decision 0004
+    "dms_write": (dms_write.register, dms_write.READS, dms_write.GUARDS),  # MPC001-287
 }
 
 

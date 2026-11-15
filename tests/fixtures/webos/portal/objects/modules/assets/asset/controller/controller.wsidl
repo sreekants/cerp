@@ -1,0 +1,29 @@
+
+interface Asset
+{
+	void	Add( string Name, string ShortName, string Description, long AssetClassID, long Type, string GUID, 
+				long LocationID, long NetworkNodeID, double OriginalCost, time InstallationDate, time ExpiryDate, 
+				double Criticality, double FailureCostFactor, double ReplacementCost, double Condition, long AccountId );
+				
+	void	Update( long ID, string Name, string ShortName, string Description, long AssetClassID, long Type, string GUID, 
+					long LocationID, long NetworkNodeID, double OriginalCost, string InstallationDate, string ExpiryDate, 
+					double Criticality, double FailureCostFactor, double ReplacementCost, double Condition, long AccountId );
+					
+	void	Delete( string ID );
+
+	void	SetLocation( string ID, long LocationID );
+					
+	long    GetID( string GUID );
+	string  GetGUID( long ID );
+	long    GetCount();
+	string  GetShortName(long ID);
+	string  GetName(long ID);
+	
+	string	GetExpiryDate( long ID );
+	double	GetInstallationCost( long ID );
+	double  GetFailureCostFactor( long ID );
+	double  GetAge( long ID );
+	void    UpdateAssetClassID( long OldID, long NewID );
+	string	GetLocationName(long ID);
+};
+

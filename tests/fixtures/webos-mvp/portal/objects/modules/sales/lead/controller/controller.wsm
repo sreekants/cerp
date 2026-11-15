@@ -1,0 +1,11 @@
+<WebServiceManifest>	
+	<Description>Lead Library</Description>	
+	<ClassID>C639F12A-8A9F-4598-8824-ECBDB1FCDBFB</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Lead</Model>	
+	<ModelDefaults>metadata,color,rating</ModelDefaults>	
+	<DataSource>crm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

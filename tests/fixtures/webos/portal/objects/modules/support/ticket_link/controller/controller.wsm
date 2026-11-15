@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>TicketLink Library</Description>	
+	<ClassID>1C45BBDD-8781-48A4-B83F-AD506DDB7058</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>TicketLink</Model>	
+	<ModelDefaults></ModelDefaults>
+	<DataSource>im</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships></Relationships>
+	<AccessPrivilege>Privilege=Ticket</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

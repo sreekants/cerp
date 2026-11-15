@@ -37,7 +37,7 @@ CREATE TABLE rights (id INTEGER PRIMARY KEY NOT NULL, type INTEGER NOT NULL, nam
 READER_RIGHTS: Final = (
     "Account.View", "Contact.View", "Opportunity.View", "Activity.View", "OpportunityReminder.View",
     "InventoryItem.View", "Ticket.View", "Project.View", "ProjectActivity.View", "Milestone.View",
-    "TodoList.View", "TodoListItem.View", "TimeTrack.View", "Expense.View",
+    "TodoList.View", "TodoListItem.View", "TimeTrack.View", "Expense.View", "Resource.View", "Note.View",
 )  # fmt: skip
 
 EDITOR_RIGHTS: Final = (
@@ -46,6 +46,8 @@ EDITOR_RIGHTS: Final = (
     "Account.Add", "Account.Edit", "Account.Delete", "Contact.Add", "Contact.Edit", "Contact.Delete",
     "Vendor.View", "Vendor.Add", "Vendor.Edit", "Vendor.Delete",
     "ProjectContact.Add", "ProjectContact.Delete",
+    # MPC001-287
+    "Resource.Add", "Resource.Edit", "Resource.Delete", "Note.Add", "Note.Edit", "Note.Delete",
 )  # fmt: skip
 
 # user id, login, first, last, enabled, groups
@@ -55,6 +57,8 @@ USERS: Final = (
     (3, "bob", "Bob", "Berg", "Y", (11,)),  # 'Y' as in the webos template: enabled
     (4, "carol", "Carol", "Carlsen", 0, (10,)),  # disabled
     (5, "nobody", "No", "Rights", 1, ()),
+    (6, "dave", "Dave", "Dahl", 1, (10, 12)),  # member of project 1's team (MPC001-287)
+    (7, "erin", "Erin", "Eide", 1, (10, 12)),  # every right, but a member of no project
 )
 GROUPS: Final = {
     1: ("Administrators", ()),
@@ -98,6 +102,61 @@ def build_security(dbroot: Path) -> None:
         con.commit()
     finally:
         con.close()
+
+
+def seed_dms(dbroot: Path) -> None:
+    """Project teams (org) and references and notes (dms) for MPC001-287.
+
+    Project 1 (alice's) has team 5, owned by admin, with dave as a member; erin belongs to no team. Project 2
+    (alice's) is closed. References 1-3 and notes 1-4 are in project 1: reference 3 and note 3 are deleted,
+    note 2 is alice's private note, note 4 is dave's private note.
+    """
+    pm = sqlite3.connect(dbroot / "pm.s3db")
+    try:
+        pm.execute("UPDATE projects SET team_id = 5 WHERE id = 1")
+        pm.commit()
+    finally:
+        pm.close()
+    org = sqlite3.connect(dbroot / "org.s3db")
+    try:
+        _insert(org, "teams", ("id", "owner_id", "owner", "name"), [(5, 1, "Ada Admin", "Web team")])
+        _insert(org, "team_members", ("id", "team_id", "user_id"), [(1, 5, 6)])
+        org.commit()
+    finally:
+        org.close()
+    dms = sqlite3.connect(dbroot / "dms.s3db")
+    try:
+        _insert(
+            dms,
+            "resources",
+            ("id", "project_id", "owner_id", "owner", "creation_date", "url", "title", "description", "type",
+             "category", "color", "status"),
+            [
+                (1, 1, 2, "Alice Andersen", "2026-10-01 09:00:00", "https://example.org/style", "Style guide",
+                 "House style", 1000, "design", "#F66", 100000),
+                (2, 1, 2, "Alice Andersen", "2026-10-02 09:00:00", "https://example.org/a11y",
+                 "Accessibility paper", "WCAG notes", 2106, None, "#EEE", 100000),
+                (3, 1, 2, "Alice Andersen", "2026-10-03 09:00:00", None, "", None, 1000, None, None, -1),
+            ],
+        )  # fmt: skip
+        _insert(
+            dms,
+            "notes",
+            ("id", "project_id", "owner_id", "owner", "title", "description", "creation_time", "private",
+             "page_num", "status", "color"),
+            [
+                (1, 1, 2, "Alice Andersen", "Kickoff notes", "Agreed scope", "2026-10-01 10:00:00", 0, 0,
+                 100000, "#EEE"),
+                (2, 1, 2, "Alice Andersen", "Alice private", "Mine only", "2026-10-02 10:00:00", 1, 0, 100000,
+                 "#EEE"),
+                (3, 1, 2, "Alice Andersen", "", None, "2026-10-03 10:00:00", 0, 0, -1, None),
+                (4, 1, 6, "Dave Dahl", "Dave private", "Dave only", "2026-10-04 10:00:00", 1, 0, 100000,
+                 "#EEE"),
+            ],
+        )  # fmt: skip
+        dms.commit()
+    finally:
+        dms.close()
 
 
 def seed_business(dbroot: Path) -> None:

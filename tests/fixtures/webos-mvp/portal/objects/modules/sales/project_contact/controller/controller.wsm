@@ -1,0 +1,7 @@
+<WebServiceManifest>	
+	<Description>ProjectContact Library</Description>	
+	<ClassID>641B0DAF-EC41-45A9-AC5E-65D87876918E</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>ProjectContact</Model>	
+	<DataSource>crm</DataSource>	
+</WebServiceManifest>

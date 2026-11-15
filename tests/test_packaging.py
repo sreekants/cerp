@@ -32,3 +32,22 @@ def test_windows_script_uses_a_service_account_and_scoped_grants() -> None:
     assert "LocalSystem" not in text
     assert text.count("icacls") == 5
     assert "serve --config" in text
+
+
+def test_vacuum_timer_runs_the_maintenance_command() -> None:
+    cp = configparser.ConfigParser(strict=False, interpolation=None)
+    cp.optionxform = str  # type: ignore[assignment,method-assign]
+    linux = ROOT / "packaging" / "linux"
+    cp.read_string((linux / "cerp-vacuum.service").read_text(encoding="utf-8"))
+    svc = cp["Service"]
+    assert svc["Type"] == "oneshot"
+    assert svc["ExecStart"].split()[1:3] == ["maintenance", "vacuum"]
+    assert svc["User"] == "cerp"
+    assert svc["NoNewPrivileges"] == "yes"
+    timer = configparser.ConfigParser(strict=False, interpolation=None)
+    timer.optionxform = str  # type: ignore[assignment,method-assign]
+    timer.read_string((linux / "cerp-vacuum.timer").read_text(encoding="utf-8"))
+    assert timer["Timer"]["OnCalendar"]
+    assert timer["Timer"]["Persistent"] == "true"
+    win = (ROOT / "packaging" / "windows" / "install-service.ps1").read_text(encoding="utf-8")
+    assert "maintenance vacuum" in win

@@ -1,0 +1,11 @@
+<WebServiceManifest>	
+	<Description>Project Activity Library</Description>	
+	<ClassID>D302CE7E-4891-4ABD-9E07-600053ACB8FE</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>ProjectActivity</Model>	
+	<ModelDefaults>category,assigned_to=0,sort_order=0,completion=0,weightage=0,activity_type=1,is_new=0,is_ontrack=0,is_risk=0,icon_flags=0,link</ModelDefaults>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>pm</DataSource>	
+	<Relationships>OwnsMany:TodoList</Relationships>
+</WebServiceManifest>

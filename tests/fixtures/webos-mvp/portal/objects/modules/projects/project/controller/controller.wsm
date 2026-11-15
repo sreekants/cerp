@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>Project Library</Description>	
+	<ClassID>043F2911-2FDD-40D0-A7A2-35491CC99410</ClassID>
+	<Type>Script</Type>	
+	<Model>Project</Model>	
+	<WSIDL>controller.wsidl</WSIDL>	
+	<Language>JScript</Language>	
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Source>controller.js</Source>
+</WebServiceManifest>

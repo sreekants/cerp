@@ -23,7 +23,7 @@ from cerp.app.asgi import build_app
 from cerp.app.config import ConfigError, Settings
 from cerp.app.server import StartupError, build_runtime
 from cerp.registry.generate import build, render
-from tests.mvp_tenant import NOW, build_security, seed_business
+from tests.mvp_tenant import NOW, build_security, seed_business, seed_dms
 from tests.test_args import _strings_without_bound
 
 MVP = Path(__file__).resolve().parent / "fixtures" / "webos-mvp"
@@ -34,6 +34,7 @@ ALL_PACKS = ["pm", "crm", "personal"]
 def tenant(dbroot: Path) -> Path:
     build_security(dbroot)
     seed_business(dbroot)
+    seed_dms(dbroot)
     return dbroot
 
 

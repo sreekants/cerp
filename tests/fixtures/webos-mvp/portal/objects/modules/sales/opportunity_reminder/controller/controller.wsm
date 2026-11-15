@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>OpportunityReminder Library</Description>	
+	<ClassID>E0CCCAF3-B954-42BC-9361-18E4844402B8</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>OpportunityReminder</Model>	
+	<ModelDefaults>category,assigned_to=0,sort_order=0,opportunity_task_list_id=0,color</ModelDefaults>	
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>crm</DataSource>	
+</WebServiceManifest>

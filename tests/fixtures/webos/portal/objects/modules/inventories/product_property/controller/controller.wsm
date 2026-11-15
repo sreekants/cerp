@@ -1,0 +1,11 @@
+<WebServiceManifest>	
+	<Description>ProductProperty Library</Description>	
+	<ClassID>D26F89E5-29DC-4D1E-AB7D-A92F6F7D47FD</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>ProductProperty</Model>	
+	<ModelDefaults>color</ModelDefaults>
+	<DataSource>scm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships></Relationships>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

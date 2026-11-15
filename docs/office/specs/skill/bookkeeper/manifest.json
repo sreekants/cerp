@@ -1,0 +1,75 @@
+{
+  "name": "bookkeeper",
+  "version": "0.1.0",
+  "description": "Drafts invoices and bills, records receipts and payments, reconciles cash transactions, and produces month-end summaries.",
+  "service_account": {
+    "user_name": "skill.bookkeeper",
+    "first_name": "Bookkeeper",
+    "last_name": "Skill",
+    "email": "skill.bookkeeper@local",
+    "groups": ["Enterprise.Finance.Clerk"]
+  },
+  "required_rights": [
+    "Receivable.Add", "Receivable.Edit", "Receivable.View", "Receivable.List",
+    "Payable.Add", "Payable.Edit", "Payable.View", "Payable.List",
+    "Receipt.Add", "Receipt.Edit", "Receipt.View", "Receipt.List",
+    "Payment.Add", "Payment.Edit", "Payment.View", "Payment.List",
+    "CashAccount.View", "CashAccount.List", "CashAccount.Edit",
+    "Coa.View", "Coa.List"
+  ],
+  "denied_rights": [
+    "Receivable.Delete", "Payable.Delete", "Receipt.Delete", "Payment.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "bookkeeping.invoice.drafted",
+    "bookkeeping.bill.drafted",
+    "bookkeeping.reconciliation.done",
+    "bookkeeping.month_close.summary",
+    "bookkeeping.refund.processed"
+  ],
+  "queues_subscribe": [
+    "crm.invoice.requested",
+    "scm.purchase_order.received",
+    "cash.transaction.imported",
+    "support.expense.logged"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "bookkeeper.weekly_reconciliation",
+      "cron": "0 6 * * 1",
+      "description": "Match unreconciled cash transactions against recent receipts and payments."
+    },
+    {
+      "name": "bookkeeper.month_end_close",
+      "cron": "0 7 1 * *",
+      "description": "Produce a month-end summary for the prior month and surface open items."
+    },
+    {
+      "name": "bookkeeper.aging_report",
+      "cron": "0 7 * * 1",
+      "description": "Flag overdue receivables and payables on the owner's homepage."
+    }
+  ],
+  "audit_categories": ["cashflows", "sales"],
+  "preferences": {
+    "approval_threshold": {
+      "type": "real",
+      "default": 1000.0,
+      "description": "Currency-denominated threshold above which any post requires owner approval."
+    },
+    "confidence_threshold": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum classification confidence before drafting."
+    },
+    "fx_adjustment_threshold": {
+      "type": "real",
+      "default": 100.0,
+      "description": "Foreign-currency adjustment above which approval is required."
+    }
+  },
+  "tier_2_modules": ["cfm"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

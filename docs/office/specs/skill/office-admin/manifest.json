@@ -1,0 +1,118 @@
+{
+  "name": "office-admin",
+  "version": "0.1.0",
+  "description": "Triages inbound email, files documents and attachments, schedules meetings and captures minutes and action items, drafts outbound correspondence for human approval, and maintains an office knowledge graph of documents, contacts, projects and decisions.",
+  "service_account": {
+    "user_name": "skill.office",
+    "first_name": "Office Admin",
+    "last_name": "Skill",
+    "email": "skill.office@local",
+    "groups": ["Enterprise.IT.Clerk"]
+  },
+  "required_rights": [
+    "Email.View", "Email.List", "Email.Edit",
+    "EmailFolder.View", "EmailFolder.List",
+    "Note.Add", "Note.Edit", "Note.View", "Note.List",
+    "Meeting.Add", "Meeting.Edit", "Meeting.View", "Meeting.List",
+    "Message.Add", "Message.Edit", "Message.View", "Message.List",
+    "Comment.Add", "Comment.Edit", "Comment.View", "Comment.List",
+    "Resource.Add", "Resource.Edit", "Resource.View", "Resource.List",
+    "Inode.Add", "Inode.Edit", "Inode.View", "Inode.List",
+    "Graph.Add", "Graph.Edit", "Graph.View", "Graph.List",
+    "Vertex.Add", "Vertex.Edit", "Vertex.View", "Vertex.List",
+    "Arc.Add", "Arc.Edit", "Arc.View", "Arc.List",
+    "Contact.View", "Contact.List",
+    "Account.View", "Account.List"
+  ],
+  "denied_rights": [
+    "Inode.Delete",
+    "Email.Delete", "Email.Add",
+    "EmailFolder.Add", "EmailFolder.Edit", "EmailFolder.Delete",
+    "Note.Delete", "Meeting.Delete", "Message.Delete", "Comment.Delete", "Resource.Delete",
+    "Graph.Delete", "Vertex.Delete", "Arc.Delete",
+    "Contact.Add", "Contact.Edit", "Contact.Delete",
+    "Account.Add", "Account.Edit", "Account.Delete",
+    "Receivable.Add", "Receivable.Edit", "Receivable.View",
+    "Payable.Add", "Payable.Edit", "Payable.View",
+    "Receipt.Add", "Receipt.View",
+    "Payment.Add", "Payment.Edit", "Payment.View",
+    "Employee.Add", "Employee.Edit", "Employee.View", "Employee.Delete",
+    "PayrollEntry.Add", "PayrollEntry.Edit", "PayrollEntry.View",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "email.classified",
+    "email.task.detected",
+    "meeting.captured",
+    "vendor.invoice.received",
+    "office.daily.digest"
+  ],
+  "queues_subscribe": [
+    "mail.inbound",
+    "meeting.scheduled",
+    "bookkeeping.month_close.summary",
+    "sales.daily.summary",
+    "support.daily.summary",
+    "inventory.daily.summary",
+    "procurement.daily.summary",
+    "pmo.weekly_digest"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "office.morning_inbox",
+      "cron": "0 6 * * *",
+      "description": "Triage the overnight inbox, classify each message, draft replies for routine items, publish office.daily.digest with the spam moves listed, and post the result to the owner's personal_waitings."
+    },
+    {
+      "name": "office.weekly_filing_sweep",
+      "cron": "0 8 * * 1",
+      "description": "Identify attachments and notes not filed in the right inodes location and propose filings to the owner for confirmation."
+    },
+    {
+      "name": "office.knowledge_graph_refresh",
+      "cron": "0 2 * * *",
+      "description": "Update km.s3db arcs between recent documents, contacts, projects and decisions so office search stays useful."
+    }
+  ],
+  "audit_categories": ["dms"],
+  "preferences": {
+    "signature": {
+      "type": "text",
+      "default": null,
+      "description": "Signature block appended to every drafted outbound message. Required at install."
+    },
+    "reply_tone": {
+      "type": "text",
+      "default": "professional-concise",
+      "description": "Register the skill writes drafts in, on the owner's behalf rather than its own."
+    },
+    "language": {
+      "type": "text",
+      "default": "en-CA",
+      "description": "Default language and locale for drafted correspondence, agendas and minutes."
+    },
+    "confidence_threshold": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum confidence before classifying an email, filing a document, or answering a file-location question outright."
+    },
+    "calendar_conflict_severity": {
+      "type": "text",
+      "default": "customer_meeting",
+      "description": "Conflict class at or above which a calendar clash must be resolved by a human instead of rebooked by the skill."
+    },
+    "default_filing_root": {
+      "type": "text",
+      "default": "Internal",
+      "description": "Top-level inodes folder used when no counterparty folder can be resolved for a document."
+    },
+    "spam_digest_enabled": {
+      "type": "integer",
+      "default": 1,
+      "description": "List every message moved to spam in office.daily.digest so false positives are easy to spot and reverse."
+    }
+  },
+  "tier_2_modules": ["mail", "bmail", "dms", "fs", "km", "crm"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

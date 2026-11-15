@@ -12,6 +12,7 @@ A :class:`ToolContext` gives a tool everything it may use, and nothing else:
 * :meth:`writer` opens a short write transaction (MPC001-162) for the curated write tools (decision 0003);
 * :meth:`active_databases` / :meth:`users` are the caller's domain's databases and security directory when the
   caller authenticated with an OSESSION (MPC001-286), otherwise the configured default ones;
+* :attr:`confirms` signs the confirmation tokens of destructive tools (MPC001-064);
 * :meth:`ring_plates` rings the Portal planners of the users a committed write concerns (Portal PTL001-311).
 
 Each tool pack declares the tables and columns it reads (:data:`Reads`); :func:`check_reads` verifies them
@@ -45,6 +46,7 @@ from cerp.data.security import SecurityDirectory, SecurityUnavailable
 from cerp.data.sqlite import Databases
 from cerp.data.tenants import TenantDatabases
 from cerp.protocol.audit import note_webos_user
+from cerp.protocol.confirm import ConfirmSigner
 from cerp.protocol.cursors import CursorSigner, query_digest
 from cerp.protocol.errors import NotFound, NotPermitted, ValidationError
 from cerp.protocol.killswitch import KillSwitch
@@ -67,6 +69,10 @@ IDEMPOTENT_WRITE: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
 """A curated write that sets a value: calling it twice leaves the same result."""
+DESTRUCTIVE: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
+)
+"""A write that cannot be undone; it acts only with a confirmation token (MPC001-064)."""
 
 DateText = Annotated[str, StringConstraints(max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")]
 """A calendar date, ``YYYY-MM-DD``."""
@@ -176,6 +182,7 @@ class ToolContext:
     tenants: TenantDatabases | None = None  # OSESSION callers' per-domain databases (MPC001-286)
     doorbell: Doorbell | None = None  # the Portal planners' doorbells (config ``notify``, PTL001-311)
     notify_domain: tuple[str, str] | None = None  # the default databases' webos domain: (name, GUID)
+    confirms: ConfirmSigner = field(default_factory=ConfirmSigner)  # destructive tools (MPC001-064)
     _privileges: dict[str, str] = field(default_factory=dict)
     _directories: dict[int, SecurityDirectory] = field(default_factory=dict)
 

@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>TodoList Library</Description>	
+	<ClassID>783C1B3D-AA22-49ED-8089-D1366EF8AAFA</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>TodoList</Model>	
+	<ModelDefaults>category,assigned_to=0,sort_order=0,due_date=0,budgeted=0,estimated=0,billed=0</ModelDefaults>
+	<DataSource>pm</DataSource>	
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<Relationships>OwnsMany:TodoListItem</Relationships>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+</WebServiceManifest>

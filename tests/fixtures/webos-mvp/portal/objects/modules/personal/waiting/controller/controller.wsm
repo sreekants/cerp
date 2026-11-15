@@ -1,0 +1,8 @@
+<WebServiceManifest>	
+	<Description>PersonalWaiting Library</Description>	
+	<ClassID>EB5A19BD-0D98-410E-96EA-D697C2F3ADB7</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>PersonalWaiting</Model>	
+	<ModelDefaults>sort_order=0,reminder_type=0,priority=0,status</ModelDefaults>	
+	<DataSource>personal</DataSource>	
+</WebServiceManifest>

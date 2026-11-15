@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>Expense Library</Description>	
+	<ClassID>0E2F9AD5-134E-4c37-A134-F5C5C95834E0</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Expense</Model>	
+	<ModelDefaults>category,coa_id,color</ModelDefaults>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>pm</DataSource>	
+</WebServiceManifest>

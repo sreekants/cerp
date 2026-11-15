@@ -1,0 +1,48 @@
+
+interface InventoryItem
+{
+	xml		ToXML( long id );
+	void	FromXML( long id, string Xml );
+	void	CreateFromXML( string Xml );
+	long	GetCount( );
+	long	GetID( string Field, string Value );
+	string	GetObjectList( string Filter );
+	string	GetHash( long id, string HashType );
+	string	Describe( string DescriptionType );
+	xml		GetObjectsAsXML( string Filter );
+	
+	string GetShortName( long id );
+	void SetShortName( long id, string ShortName );
+	float GetUnitCost( long id );
+	void SetUnitCost( long id, float UnitCost );
+	string GetItemCode( long id );
+	void SetItemCode( long id, string ItemCode );
+	string GetDescription( long id );
+	void SetDescription( long id, string Description );
+	int GetStatus( long id );
+	void SetStatus( long id, int Status );
+	float GetQuantity( long id );
+	void SetQuantity( long id, float Quantity );
+	int GetStorageId( long id );
+	void SetStorageId( long id, int StorageId );
+	int GetProductId( long id );
+	void SetProductId( long id, int ProductId );
+	string GetSerialNumber( long id );
+	void SetSerialNumber( long id, string SerialNumber );
+	string GetUnitType( long id );
+	void SetUnitType( long id, string UnitType );
+	float GetDisposalCost( long id );
+	void SetDisposalCost( long id, float DisposalCost );
+	time GetConsumptionTime( long id );
+	void SetConsumptionTime( long id, time ConsumptionTime );
+	string GetBarcode( long id );
+	void SetBarcode( long id, string Barcode );
+	int GetBomDetailId( long id );
+	void SetBomDetailId( long id, int BomDetailId );
+	int GetPurchaseOrderId( long id );
+	void SetPurchaseOrderId( long id, int PurchaseOrderId );
+	
+	void Delete( string idList );
+	string Add( long NumRec, string ShortName, float UnitCost, string ItemCode, string Description, int Status, float Quantity, int StorageId, int ProductId, string SerialNumber, string UnitType, float DisposalCost, int BomDetailId, int PurchaseOrderId );
+	void Update( long id, string ShortName, float UnitCost, string ItemCode, string Description, int Status, float Quantity, int StorageId, int ProductId, string SerialNumber, string UnitType, float DisposalCost, int BomDetailId, int PurchaseOrderId );
+};

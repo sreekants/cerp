@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>Resource Library</Description>	
+	<ClassID>8A3AF026-9E6D-43C8-9A80-54050D68F998</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Resource</Model>	
+	<ModelDefaults>category,rating,comments</ModelDefaults>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>dms</DataSource>	
+</WebServiceManifest>

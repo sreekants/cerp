@@ -1,0 +1,10 @@
+<WebServiceManifest>	
+	<Description>Note Library</Description>	
+	<ClassID>863DCF6D-008C-4A4E-8A75-F1C911C1BA46</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Note</Model>	
+	<ModelDefaults>private=1,page_num=0,color,rating,status=100000,comments</ModelDefaults>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<Preloaded>false</Preloaded>
+	<DataSource>dms</DataSource>	
+</WebServiceManifest>

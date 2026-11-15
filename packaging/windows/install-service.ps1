@@ -17,7 +17,8 @@ param(
     [Parameter(Mandatory)] [string] $DataDir,         # webos databases
     [string] $LogDir = "$env:ProgramData\cerp\logs",
     [string] $Nssm = "nssm.exe",
-    [switch] $ReadOnlyData                            # grant read only (no write tools exposed)
+    [switch] $ReadOnlyData,                           # grant read only (no write tools exposed)
+    [string] $VacuumSchedule = "Sunday 03:30"         # weekly space reclaim in dms (MPC001-287); "" for none
 )
 $ErrorActionPreference = "Stop"
 $name = "cerp"
@@ -46,3 +47,15 @@ if ($ReadOnlyData) {
 }
 Start-Service $name
 Get-Service $name
+
+# Space reclaim (MPC001-287 requirement 12): "cerp maintenance vacuum" weekly, as the same account. A database
+# the web UI is using is skipped and tried again next time. Not with -ReadOnlyData (nothing is deleted then).
+if ($VacuumSchedule -and -not $ReadOnlyData) {
+    $day, $time = $VacuumSchedule.Split(" ", 2)
+    $action = New-ScheduledTaskAction -Execute $exe `
+        -Argument ("maintenance vacuum --config `"" + (Join-Path $ConfigDir "cerp.yaml") + "`"")
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $day -At $time
+    $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType ServiceAccount
+    Register-ScheduledTask -TaskName "$name-vacuum" -Action $action -Trigger $trigger -Principal $principal `
+        -Description "cerp: reclaim free space in the webos dms database" -Force | Out-Null
+}

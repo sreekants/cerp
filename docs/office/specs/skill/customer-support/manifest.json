@@ -1,0 +1,95 @@
+{
+  "name": "customer-support",
+  "version": "0.1.0",
+  "description": "Receives inbound customer messages from voice, chat, WhatsApp, and email; opens and updates tickets with product and account context; answers from the knowledge base; collects reproduction steps; escalates to a named human; and produces daily and weekly digests.",
+  "service_account": {
+    "user_name": "skill.support",
+    "first_name": "Customer",
+    "last_name": "Skill",
+    "email": "skill.support@local",
+    "groups": ["Enterprise.Support.Clerk"]
+  },
+  "required_rights": [
+    "Ticket.Add", "Ticket.Edit", "Ticket.View", "Ticket.List",
+    "TicketComment.Add", "TicketComment.Edit", "TicketComment.View", "TicketComment.List",
+    "TicketSubscriber.Add", "TicketSubscriber.Edit", "TicketSubscriber.View", "TicketSubscriber.List",
+    "Contact.View", "Contact.Edit",
+    "Account.View",
+    "Lead.View"
+  ],
+  "denied_rights": [
+    "Ticket.Delete", "TicketComment.Delete", "TicketSubscriber.Delete",
+    "Contact.Add", "Contact.Delete",
+    "Account.Add", "Account.Edit", "Account.Delete",
+    "Lead.Add", "Lead.Edit", "Lead.Delete",
+    "Receivable.Add", "Receivable.Edit", "Receivable.View", "Receivable.List", "Receivable.Delete",
+    "Payment.Add", "Payment.Edit", "Payment.View", "Payment.List", "Payment.Delete",
+    "User.Add", "User.Edit", "User.Delete",
+    "Group.Add", "Group.Edit", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "support.ticket.created",
+    "support.ticket.escalated",
+    "support.message.outbound",
+    "support.return.received",
+    "support.expense.logged",
+    "support.daily.summary"
+  ],
+  "queues_subscribe": [
+    "customer.message.received",
+    "release.published",
+    "bookkeeping.refund.processed"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "support.morning_brief",
+      "cron": "0 7 * * *",
+      "description": "Daily brief: open tickets older than 48 hours, escalations awaiting a human reply, and tickets where the customer responded but no one followed up."
+    },
+    {
+      "name": "support.weekly_top_issues",
+      "cron": "0 8 * * 1",
+      "description": "Cluster open and recently resolved tickets by released_product_id and product_component_id; post the digest to personal_diary_entries."
+    },
+    {
+      "name": "support.csat_followup",
+      "cron": "0 9 * * 2",
+      "description": "Weekly satisfaction check: write a personal_waitings item to the owner for tickets resolved more than 7 days ago."
+    }
+  ],
+  "audit_categories": ["incidents"],
+  "preferences": {
+    "respond_within_hours": {
+      "type": "integer",
+      "default": 24,
+      "description": "Default SLA in hours for a first substantive response. Overridden per product by respond_within_hours.<released_product_id>."
+    },
+    "stale_ticket_hours": {
+      "type": "integer",
+      "default": 48,
+      "description": "Age in hours without progress before a ticket is listed in the morning brief and escalated."
+    },
+    "outbound_approval_priority": {
+      "type": "string",
+      "default": "high",
+      "description": "Ticket priority at or above which a drafted outbound message requires owner approval in personal_waitings before the channel adapter may send it."
+    },
+    "confidence_threshold": {
+      "type": "real",
+      "default": 0.80,
+      "description": "Minimum confidence in a knowledge-base answer before replying directly instead of escalating."
+    },
+    "csat_followup_days": {
+      "type": "integer",
+      "default": 7,
+      "description": "Days after resolution before the satisfaction-check item is raised."
+    },
+    "default_owner_id": {
+      "type": "integer",
+      "default": null,
+      "description": "User the skill escalates to when no ticket owner is set. Required at install."
+    }
+  },
+  "tier_2_modules": ["im", "crm", "dms"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

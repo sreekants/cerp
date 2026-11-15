@@ -1,0 +1,91 @@
+{
+  "name": "procurement-officer",
+  "version": "0.1.0",
+  "description": "Turns low-stock signals and project item requests into draft purchase orders with the right vendor and price, tracks acknowledgement and delivery, chases late vendors, and reconciles received goods against the PO.",
+  "service_account": {
+    "user_name": "skill.procurement",
+    "first_name": "Procurement",
+    "last_name": "Skill",
+    "email": "skill.procurement@local",
+    "groups": ["Enterprise.Distribution.Clerk"]
+  },
+  "required_rights": [
+    "PurchaseOrder.Add", "PurchaseOrder.Edit", "PurchaseOrder.View", "PurchaseOrder.List",
+    "PurchaseOrderDetail.Add", "PurchaseOrderDetail.Edit", "PurchaseOrderDetail.View", "PurchaseOrderDetail.List",
+    "ItemRequirement.Add", "ItemRequirement.Edit", "ItemRequirement.View", "ItemRequirement.List",
+    "ItemRequest.View", "ItemRequest.Edit",
+    "Vendor.View", "Vendor.Edit",
+    "Product.View"
+  ],
+  "denied_rights": [
+    "PurchaseOrder.Delete", "PurchaseOrderDetail.Delete",
+    "ItemRequirement.Delete", "ItemRequest.Delete",
+    "Vendor.Add", "Vendor.Delete",
+    "Product.Add", "Product.Edit", "Product.Delete",
+    "Payable.Add", "Payable.Edit", "Payable.Delete",
+    "Payment.Add", "Payment.Edit", "Payment.View", "Payment.List", "Payment.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "procurement.purchase_order.drafted",
+    "procurement.purchase_order.sent",
+    "procurement.purchase_order.delivery_arrived",
+    "procurement.vendor.late",
+    "procurement.daily.summary",
+    "scm.purchase_order.received"
+  ],
+  "queues_subscribe": [
+    "inventory.low_stock",
+    "project.item_request",
+    "vendor.invoice.received",
+    "vendor.delivery.notification"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "procurement.morning_brief",
+      "cron": "0 7 * * *",
+      "description": "Daily brief: open item_requests without a PO, draft POs awaiting approval, sent POs past required_date, and delivered POs awaiting reconciliation."
+    },
+    {
+      "name": "procurement.vendor_followup",
+      "cron": "0 9 */2 * *",
+      "description": "Every two days, surface any sent PO older than its lead_time plus the follow-up grace period for chase-up."
+    },
+    {
+      "name": "procurement.monthly_spend",
+      "cron": "0 7 1 * *",
+      "description": "Monthly per-vendor and per-category spend digest written to personal_diary_entries, structured to surface vendor concentration."
+    }
+  ],
+  "audit_categories": ["inventories"],
+  "preferences": {
+    "spend_approval_threshold": {
+      "type": "real",
+      "default": 5000.0,
+      "description": "Purchase-order total above which explicit owner approval is required even when a draft already exists."
+    },
+    "default_shipment_address": {
+      "type": "string",
+      "default": null,
+      "description": "Default ship-to address used when drafting a purchase order. Required at install."
+    },
+    "price_change_threshold": {
+      "type": "real",
+      "default": 0.10,
+      "description": "Fractional change against the most recent purchase order line for the same vendor and product above which the price is flagged for owner review."
+    },
+    "vendor_followup_grace_days": {
+      "type": "integer",
+      "default": 2,
+      "description": "Days past a product's lead_time before a sent purchase order is surfaced for vendor chase-up."
+    },
+    "dedupe_window_hours": {
+      "type": "integer",
+      "default": 72,
+      "description": "Window in which an existing draft or open PO for the same product or item_request suppresses a new draft, preventing double-ordering."
+    }
+  },
+  "tier_2_modules": ["scm", "crm"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

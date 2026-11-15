@@ -1,0 +1,86 @@
+{
+  "name": "sales-assistant",
+  "version": "0.1.0",
+  "description": "Captures inbound leads, qualifies them, advances opportunities, drafts quotes, schedules follow-ups, and keeps the CRM clean.",
+  "service_account": {
+    "user_name": "skill.sales",
+    "first_name": "Sales",
+    "last_name": "Assistant",
+    "email": "skill.sales@local",
+    "groups": ["Enterprise.Sales.Clerk"]
+  },
+  "required_rights": [
+    "Lead.Add", "Lead.Edit", "Lead.View", "Lead.List",
+    "Opportunity.Add", "Opportunity.Edit", "Opportunity.View", "Opportunity.List",
+    "Activity.Add", "Activity.Edit", "Activity.View", "Activity.List",
+    "Quote.Add", "Quote.Edit", "Quote.View", "Quote.List",
+    "Contact.Add", "Contact.Edit", "Contact.View", "Contact.List",
+    "Account.View", "Account.Edit", "Account.List",
+    "OpportunityReminder.Add", "OpportunityReminder.Edit", "OpportunityReminder.View"
+  ],
+  "denied_rights": [
+    "Lead.Delete",
+    "Opportunity.Delete",
+    "Account.Add", "Account.Delete",
+    "Payment.Add", "Payment.Edit", "Payment.View",
+    "Receipt.Add", "Receipt.Edit", "Receipt.View",
+    "Receivable.Add", "Receivable.Edit",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.AddPrivilege", "Group.RevokePrivilege"
+  ],
+  "queues_publish": [
+    "sales.lead.created",
+    "sales.opportunity.advanced",
+    "sales.quote.drafted",
+    "sales.invoice.requested",
+    "sales.daily.summary",
+    "sales.message.outbound"
+  ],
+  "queues_subscribe": [
+    "customer.message.received",
+    "web.form.submitted",
+    "bookkeeping.invoice.paid"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "sales.morning_brief",
+      "cron": "0 7 * * *",
+      "description": "Daily brief: due activities, stale opportunities, unanswered leads, expiring quotes."
+    },
+    {
+      "name": "sales.stale_opportunity_sweep",
+      "cron": "0 8 * * 1",
+      "description": "Weekly sweep for opportunities with no activity in 14+ days."
+    },
+    {
+      "name": "sales.quote_expiry_reminder",
+      "cron": "0 9 * * *",
+      "description": "Daily check for quotes within 3 days of expiry."
+    }
+  ],
+  "audit_categories": ["sales"],
+  "preferences": {
+    "discount_cap": {
+      "type": "real",
+      "default": 0.10,
+      "description": "Maximum line-item discount the skill may apply without human approval (fraction of list price)."
+    },
+    "follow_up_default_hours": {
+      "type": "integer",
+      "default": 24,
+      "description": "Hours after a lead is captured before the auto-scheduled follow-up activity."
+    },
+    "morning_brief_time": {
+      "type": "string",
+      "default": "07:00",
+      "description": "Local time the morning brief is produced. Overrides the cron default if set."
+    },
+    "stale_opportunity_days": {
+      "type": "integer",
+      "default": 14,
+      "description": "Days of inactivity before an opportunity is flagged as stale."
+    }
+  },
+  "tier_2_modules": ["crm"],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

@@ -1,0 +1,32 @@
+# Space reclaim for the webos dms database (MPC001-287 requirement 12), started by cerp-vacuum.timer.
+#
+# Deleting a reference or note in cerp empties its content; VACUUM returns the freed pages to the disk. A
+# database the web UI is using is skipped and tried again next run. Install next to cerp.service:
+#   install -m 0644 cerp-vacuum.service cerp-vacuum.timer /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now cerp-vacuum.timer
+
+[Unit]
+Description=cerp: reclaim free space in the webos dms database
+Documentation=file:///opt/cerp/docs/operations/service.md
+
+[Service]
+Type=oneshot
+User=cerp
+Group=cerp
+EnvironmentFile=-/etc/cerp/cerp.env
+ExecStart=/opt/cerp/bin/cerp maintenance vacuum --config /etc/cerp/cerp.yaml
+Nice=10
+IOSchedulingClass=idle
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0027
+ReadOnlyPaths=/etc/cerp /opt/cerp
+ReadWritePaths=/var/lib/cerp /var/log/cerp
+# Add the webos database folder (VACUUM rewrites the file in place), as in cerp.service, e.g.:
+# ReadWritePaths=/srv/webos/db

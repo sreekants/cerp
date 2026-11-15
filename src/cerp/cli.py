@@ -4,6 +4,7 @@
     cerp stdio  [--config FILE]                         stdio for a local client (MPC001-168)
     cerp config check --config FILE                     validate configuration and exit
     cerp registry generate --portal … --out …           regenerate the model registry (MPC002-006)
+    cerp maintenance vacuum --config FILE               reclaim space in dms (MPC001-287), for a timer
 
 Startup problems (bad configuration, registry or exposure) print every error and exit with status 2.
 """
@@ -29,7 +30,9 @@ from cerp.app.logs import configure_audit, configure_logging
 from cerp.app.server import Runtime, StartupError, build_runtime, build_server, reload_exposure
 from cerp.app.watch import FileWatcher
 from cerp.auth.static import StaticTokenError, is_loopback
+from cerp.data.domains import DomainUnavailable
 from cerp.data.exposure import ExposureError
+from cerp.data.maintenance import VacuumResult, vacuum
 from cerp.data.registry import RegistryError
 from cerp.data.stores import STORES, MigrationError, migrate_all
 
@@ -173,6 +176,35 @@ def _cmd_catalogue(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_vacuum(args: argparse.Namespace) -> int:
+    """VACUUM the named databases (default dms) of the default set and of every enabled webos domain."""
+    settings = _settings(args)
+    configure_logging(settings.logging.level, settings.logging.file)
+    _, rt = build_runtime(settings)
+    if rt.databases is None:
+        print("cerp: no webos databases are configured", file=sys.stderr)
+        return EXIT_STARTUP
+    files: list[Path] = []
+    for ds in args.datasource:
+        try:
+            files.append(rt.databases.path(ds))
+        except KeyError:
+            print(f"cerp: unknown datasource {ds!r}", file=sys.stderr)
+            return EXIT_STARTUP
+    if rt.domains is not None:
+        try:
+            guids = rt.domains.guids()
+        except DomainUnavailable as exc:
+            print(f"cerp: webos domains not read: {exc}", file=sys.stderr)
+            guids = []
+        names = [f.name for f in files]
+        files += [rt.domains.database_dir(g) / n for g in guids for n in names]
+    results: list[VacuumResult] = [vacuum(f, lock_wait_ms=args.lock_wait_ms) for f in dict.fromkeys(files)]
+    for r in results:
+        print(f"{r.outcome:9} {r.path} {r.size_before} -> {r.size_after}")
+    return 1 if any(r.outcome in ("error", "template") for r in results) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cerp", description="cerp (Claude ERP) MCP server")
     parser.add_argument("--version", action="version", version=f"cerp {__version__}")
@@ -203,6 +235,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig = with_config(sub.add_parser("migrate", help="migrate cerp's own stores (MPC001-166)"))
     p_mig.set_defaults(func=_cmd_migrate)
 
+    p_maint = sub.add_parser("maintenance", help="maintenance jobs for a timer")
+    msub = p_maint.add_subparsers(dest="maintenance_command", required=True)
+    p_vac = with_config(
+        msub.add_parser("vacuum", help="reclaim free space in webos databases, skipping any in use")
+    )
+    p_vac.add_argument(
+        "--datasource", action="append", default=None, help="datasource to vacuum (repeatable; default dms)"
+    )
+    p_vac.add_argument("--lock-wait-ms", type=int, default=2000, help="give up on a busy database after this")
+    p_vac.set_defaults(func=_cmd_vacuum)
+
     p_reg = sub.add_parser("registry", help="model registry commands")
     rsub = p_reg.add_subparsers(dest="registry_command", required=True)
     rsub.add_parser("generate", help="regenerate the webos model registry (see: cerp registry generate -h)")
@@ -216,6 +259,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return generate(argv[2:])
     args = build_parser().parse_args(argv)
+    if getattr(args, "func", None) is _cmd_vacuum and not args.datasource:
+        args.datasource = ["dms"]
     try:
         result: int = args.func(args)
     except ConfigError as exc:

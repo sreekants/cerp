@@ -1,0 +1,155 @@
+{
+  "name": "notifications-triage",
+  "version": "0.1.0",
+  "description": "Consumes every other skill's summary and needs-attention queues, deduplicates and classifies them, and writes one curated stream to each user's personal inbox plus a morning digest, evening preview, and weekly review.",
+  "service_account": {
+    "user_name": "skill.triage",
+    "first_name": "Triage",
+    "last_name": "Skill",
+    "email": "skill.triage@local",
+    "groups": ["Power Users"]
+  },
+  "required_rights": [
+    "Mq.View", "Mq.List", "Mq.Subscribe", "Mq.Acknowledge",
+    "Personal.Add", "Personal.Edit", "Personal.View", "Personal.List",
+    "Log.View", "Log.List",
+    "User.View", "User.List",
+    "Preference.View", "Preference.List", "Preference.Edit",
+    "Setting.View"
+  ],
+  "denied_rights": [
+    "Personal.Delete", "Mq.Delete", "Log.Delete", "Preference.Delete",
+    "User.Add", "User.Delete", "User.Edit",
+    "Group.Add", "Group.Delete", "Group.Edit", "Group.AddPrivilege", "Group.RevokePrivilege",
+    "Crm.Add", "Crm.Edit", "Crm.Delete",
+    "Cfm.Add", "Cfm.Edit", "Cfm.Delete",
+    "Scm.Add", "Scm.Edit", "Scm.Delete",
+    "Pm.Add", "Pm.Edit", "Pm.Delete",
+    "Im.Add", "Im.Edit", "Im.Delete",
+    "Am.Add", "Am.Edit", "Am.Delete",
+    "Hrm.Add", "Hrm.Edit", "Hrm.Delete",
+    "Dms.Add", "Dms.Edit", "Dms.Delete",
+    "Mail.Add", "Mail.Edit", "Mail.Delete"
+  ],
+  "queues_publish": [
+    "triage.morning_digest",
+    "triage.evening_preview",
+    "triage.urgent"
+  ],
+  "queues_subscribe": [
+    "bookkeeping.invoice.drafted",
+    "bookkeeping.bill.drafted",
+    "bookkeeping.reconciliation.done",
+    "bookkeeping.month_close.summary",
+    "bookkeeping.refund.processed",
+    "sales.lead.created",
+    "sales.opportunity.advanced",
+    "sales.quote.drafted",
+    "sales.daily.summary",
+    "inventory.low_stock",
+    "inventory.received",
+    "inventory.shipped",
+    "inventory.variance.detected",
+    "inventory.daily.summary",
+    "support.ticket.created",
+    "support.ticket.escalated",
+    "support.daily.summary",
+    "procurement.purchase_order.drafted",
+    "procurement.purchase_order.sent",
+    "procurement.vendor.late",
+    "procurement.daily.summary",
+    "project.todo.assigned",
+    "project.milestone.at_risk",
+    "project.late.items",
+    "project.meeting.action_items",
+    "project.weekly.digest",
+    "hr.timeoff.requested",
+    "hr.payroll.period.ready",
+    "hr.lifecycle.event",
+    "hr.skills.gap",
+    "asset.service.due",
+    "asset.reservation.conflict",
+    "asset.work_order.created",
+    "asset.monthly.digest",
+    "office.daily.digest",
+    "email.classified",
+    "email.task.detected"
+  ],
+  "scheduled_tasks": [
+    {
+      "name": "triage.morning_digest",
+      "cron": "0 7 * * *",
+      "description": "Aggregate the prior day's events per user into one personal_diary_entries summary plus one personal_waitings item titled \"Today's brief\". Runs at each user's configured morning time; 7:00 local is the default."
+    },
+    {
+      "name": "triage.evening_preview",
+      "cron": "0 18 * * *",
+      "description": "Summarize what is queued for tomorrow per user. Runs at each user's configured evening time; 18:00 local is the default."
+    },
+    {
+      "name": "triage.weekly_review",
+      "cron": "0 19 * * 0",
+      "description": "Produce a week-in-review per user, suggest someday/maybe items to revisit in personal_maybes, and surface clear/ignore patterns worth acting on."
+    },
+    {
+      "name": "triage.thresholds_learn",
+      "cron": "30 2 * * *",
+      "description": "Review each user's clear, escalate, and ignore patterns and propose threshold adjustments as a personal_maybes entry. Never applies a change directly."
+    }
+  ],
+  "audit_categories": ["sales", "projects", "incidents", "inventories", "dms", "cashflows"],
+  "preferences": {
+    "morning_time": {
+      "type": "string",
+      "default": "07:00",
+      "description": "Local time at which this user's morning digest is assembled and published."
+    },
+    "evening_time": {
+      "type": "string",
+      "default": "18:00",
+      "description": "Local time at which this user's evening preview is assembled and published."
+    },
+    "quiet_hours": {
+      "type": "string",
+      "default": "22:00-07:00",
+      "description": "Window in which nothing but triage.urgent may be delivered to a channel."
+    },
+    "urgency_threshold": {
+      "type": "real",
+      "default": 0.7,
+      "description": "Minimum urgency score for immediate delivery via triage.urgent; below this an item is held for the next digest."
+    },
+    "confidence_threshold": {
+      "type": "real",
+      "default": 0.85,
+      "description": "Minimum classification confidence before an item may be topic-filed or suppressed; below this it is surfaced as unclassified."
+    },
+    "dedup_window_minutes": {
+      "type": "integer",
+      "default": 60,
+      "description": "Window within which two events naming the same clsid/objid are collapsed into one inbox item."
+    },
+    "max_items_per_digest": {
+      "type": "integer",
+      "default": 7,
+      "description": "Maximum items read out in a morning brief or evening preview before the remainder is summarized as a count."
+    },
+    "throughput_limit_per_hour": {
+      "type": "integer",
+      "default": 500,
+      "description": "Subscription rate above which the skill stops processing and raises a single high-urgency entry about the upstream skill."
+    },
+    "classification_taxonomy": {
+      "type": "string",
+      "default": "Money|Customers|Operations|People|Office|Personal",
+      "description": "Ordered topic taxonomy used to group inbox items and digests. Customizable per user."
+    },
+    "channels_enabled": {
+      "type": "string",
+      "default": "chat",
+      "description": "Comma-separated delivery channels this user has enabled, e.g. chat,voice,whatsapp."
+    }
+  },
+  "tier_2_modules": [],
+  "tier_1_dependencies": ["auth", "mq", "personal", "log", "prefs", "settings", "proc"]
+}

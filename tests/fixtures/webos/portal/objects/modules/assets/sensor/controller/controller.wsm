@@ -1,0 +1,8 @@
+<WebServiceManifest>	
+	<Description>Sensor Library</Description>	
+	<ClassID>419BDF18-ED3C-49DE-BB37-47FB11731A46</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Sensor</Model>	
+	<Table>sensors</Table>	
+	<DataSource>iot</DataSource>	
+</WebServiceManifest>

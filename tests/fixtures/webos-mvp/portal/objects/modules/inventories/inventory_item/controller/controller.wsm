@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>InventoryItem Library</Description>	
+	<ClassID>698886C6-A248-4C32-BAD1-5908CDC4AA83</ClassID>
+	<Type>Script</Type>	
+	<Model>InventoryItem</Model>	
+	<WSIDL>controller.wsidl</WSIDL>	
+	<Language>JScript</Language>	
+	<Source>controller.js</Source>
+	<Preloaded>false</Preloaded>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+</WebServiceManifest>
