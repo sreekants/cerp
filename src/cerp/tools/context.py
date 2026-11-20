@@ -99,7 +99,12 @@ def stamp(value: dt.datetime) -> str:
 
 def like(text: str) -> str:
     """A LIKE pattern matching ``text`` literally as a substring (use with ``ESCAPE '\\'``)."""
-    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return "%" + starts_with(text)
+
+
+def starts_with(text: str) -> str:
+    """A LIKE pattern matching values that start with ``text`` literally (use with ``ESCAPE '\\'``)."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def handle(module: str, model: str, record_id: Any) -> str | None:

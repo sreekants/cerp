@@ -156,7 +156,7 @@ def test_contact_create_update_delete(crm: Callable[..., MCPServer], tenant: Pat
         mcp, "crm.create_contact", {"first_name": "Per", "last_name": "Olsen", "email": "per@initech.no"}
     )
     rec = rec["record"]
-    assert rec["handle"] == "crm:contact:1003"
+    assert rec["handle"] == "crm:contact:1006"  # after the seeded contacts 1001-1005
     assert rec["account"] is None
     assert rec["status"] == 1000
     assert not PERSONAL & set(rec)

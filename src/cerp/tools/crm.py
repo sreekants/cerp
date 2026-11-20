@@ -1,4 +1,4 @@
-"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -256, -268, -269, -272, -276).
+"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -256, -268, -269, -272, -276; CERP001-002).
 
 Codes are labelled from ``lang.en.s3db`` (``crm.md`` §3, MPC001-249): sales stages, account and contact
 status, business type, activity type and priority, opportunity priority and source. An opportunity is open
@@ -14,6 +14,9 @@ Decisions recorded for the read-only MVP:
   percentages. Amounts carry no currency; every total says so.
 * **Customer 360** leaves out money owed (cfm receivables) and orders (scm): their status codes have no
   decided meaning, so "owed" and "open" cannot be computed truthfully yet (MPC001-253).
+* **Finding a contact** (CERP001-002) also works from a first name alone or a free-text ``name``, whose
+  words each match the start of a word of the first or last name, ignoring case and accents
+  (``cerp_fold``, :func:`cerp.data.sqlite.fold`). An exact match ranks above a match by the start.
 * **Timeline** has no stage history to draw on (``crm.md``: none is kept); it shows when each
   opportunity was created, its expected close and its current stage.
 """
@@ -28,6 +31,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field
 
+from cerp.data.sqlite import fold
 from cerp.protocol.args import HandleText, ShortText
 from cerp.protocol.errors import NotFound, ValidationError
 from cerp.tools.context import (
@@ -41,6 +45,7 @@ from cerp.tools.context import (
     parse_day,
     record_id,
     stamp,
+    starts_with,
 )
 from cerp.tools.labels import (
     ACTIVE,
@@ -236,6 +241,10 @@ WHERE IFNULL(status, 0) <> -1 AND (
      lower(email) = :email
   OR (:email_domain IS NOT NULL AND lower(email) LIKE :email_domain ESCAPE '\\')
   OR (:last IS NOT NULL AND lower(last_name) = :last)
+  OR (:last_start IS NOT NULL AND cerp_fold(last_name) LIKE :last_start ESCAPE '\\')
+  OR (:first_start IS NOT NULL AND cerp_fold(first_name) LIKE :first_start ESCAPE '\\')
+  OR (:word IS NOT NULL
+      AND instr(cerp_fold(IFNULL(first_name, '') || ' ' || IFNULL(last_name, '')), :word) > 0)
   OR (:tail IS NOT NULL AND replace(replace(replace(replace(replace(IFNULL(mobile, ''), ' ', ''), '-', ''),
         '(', ''), ')', ''), '.', '') LIKE :tail)
   OR (:tail IS NOT NULL AND replace(replace(replace(replace(replace(IFNULL(business_phone, ''), ' ', ''),
@@ -425,6 +434,35 @@ def _norm_name(*parts: str | None) -> str:
     return " ".join(w for p in parts for w in _WORD.split((p or "").casefold()) if w)
 
 
+def _folded_words(*parts: str | None) -> list[str]:
+    """The words of ``parts``, casefolded and without accents."""
+    return [w for p in parts for w in _WORD.split(fold(p)) if w]
+
+
+def _name_match(words: list[str], first: str | None, last: str | None) -> tuple[float, str] | None:
+    """How well the free-text name ``words`` fit a contact (CERP001-002): every word must start a word of
+    the first or last name. All whole words that make up the full name rank as the same name."""
+    have = _folded_words(first, last)
+    if not have or not all(any(h.startswith(w) for h in have) for w in words):
+        return None
+    if all(w in have for w in words):
+        if sorted(words) == sorted(have):
+            return 0.7, "same name"
+        return 0.4, "name matches"
+    return 0.2, "name starts with the words given"
+
+
+def _part_match(given: str | None, value: str | None, *, exact: float, what: str) -> tuple[float, str] | None:
+    """A first or last name argument against the stored one: equal, or the stored one starts with it,
+    ignoring case and accents (CERP001-002)."""
+    want, have = fold(given).strip(), fold(value).strip()
+    if not want or not have.startswith(want):
+        return None
+    if have == want:
+        return exact, f"same {what}"
+    return exact / 2, f"{what} starts with the text given"
+
+
 def _norm_company(name: str | None) -> str:
     return " ".join(w for w in _norm_name(name).split() if w not in _LEGAL)
 
@@ -485,11 +523,17 @@ def contact_candidates(
     phone: str | None,
     first_name: str | None,
     last_name: str | None,
+    name: str | None = None,
 ) -> list[Candidate]:
-    """Contacts that may be the same person, best first (MPC001-256); also the create-time check."""
+    """Contacts that may be the same person, best first (MPC001-256); also the create-time check.
+
+    ``name`` is free text whose words may be first or last names (CERP001-002). First and last names
+    also match by their start, ignoring case and accents; an exact match ranks higher."""
     mail = (email or "").strip().casefold() or None
     dom = _domain(mail) if mail else None
     tail = _digits(phone)[-7:] if phone and len(_digits(phone)) >= 7 else None  # noqa: PLR2004
+    words = _folded_words(name)
+    first_start, last_start = fold(first_name).strip(), fold(last_name).strip()
     rows = ctx.rows(
         "crm",
         _FIND_CONTACT,
@@ -497,6 +541,9 @@ def contact_candidates(
             "email": mail,
             "email_domain": like("@" + dom) if dom else None,
             "last": (last_name or "").strip().casefold() or None,
+            "last_start": starts_with(last_start) if last_start else None,
+            "first_start": starts_with(first_start) if first_start else None,
+            "word": max(words, key=len) if words else None,
             "tail": "%" + tail if tail else None,
         },
     )
@@ -514,9 +561,19 @@ def contact_candidates(
         if first_name and last_name and have == wanted:
             scores.append(0.7)
             reasons.append("same name")
-        elif last_name and _norm_name(r.get("last_name")) == _norm_name(last_name):
-            scores.append(0.3)
-            reasons.append("same last name")
+        else:
+            if last_name and _norm_name(r.get("last_name")) == _norm_name(last_name):
+                last: tuple[float, str] | None = (0.3, "same last name")
+            else:
+                last = _part_match(last_name, r.get("last_name"), exact=0.3, what="last name")
+            first = _part_match(first_name, r.get("first_name"), exact=0.2, what="first name")
+            for score, reason in filter(None, (last, first)):
+                scores.append(score)
+                reasons.append(reason)
+        named = _name_match(words, r.get("first_name"), r.get("last_name")) if words else None
+        if named and named[1] not in reasons:
+            scores.append(named[0])
+            reasons.append(named[1])
         if dom and _domain(r.get("email")) == dom and "same email" not in reasons:
             scores.append(0.2)
             reasons.append("same email domain")
@@ -702,18 +759,25 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         *,
         email: ShortText | None = None,
         phone: ShortText | None = None,
+        name: ShortText | None = None,
         first_name: ShortText | None = None,
         last_name: ShortText | None = None,
     ) -> Candidates:
-        """Check whether a person is already in the CRM. Returns ranked candidates with a score and the
-        reasons: same email, same phone (compared by digits), same name, or same email domain."""
+        """Find a person in the CRM, or check whether they are already there. Give any of: an email, a
+        phone, a name, a first name, a last name. Use `name` for whatever you know of the name when you
+        do not know which part it is: a single word such as "Eduardo" or "Martins", the full name in any
+        order, or the start of each word ("edu mart"). First and last names match by their start too,
+        ignoring case and accents. Returns up to 20 candidates, best first, each with a score and the
+        reasons: same email, same phone (compared by digits), same name, same first or last name, a name
+        that starts with the text given, or same email domain. No candidates means no contact matched
+        these values; try another value before concluding the person is not in the CRM."""
         caller = ctx.caller()
         ctx.require(caller, CONTACT)
-        if not any((email, phone, last_name)):
-            raise ValidationError("give an email, a phone or a last name", field="email")
+        if not any(v and v.strip() for v in (email, phone, name, first_name, last_name)):
+            raise ValidationError("give an email, a phone, a name, a first name or a last name", field="name")
         return Candidates(
             candidates=contact_candidates(
-                ctx, email=email, phone=phone, first_name=first_name, last_name=last_name
+                ctx, email=email, phone=phone, first_name=first_name, last_name=last_name, name=name
             )
         )
 

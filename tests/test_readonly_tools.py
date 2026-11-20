@@ -353,6 +353,58 @@ def test_find_contact_and_account(server: Callable[..., MCPServer]) -> None:
     assert error_code(mcp, "crm.find_contact", {}) == "validation"
 
 
+def _found(mcp: MCPServer, args: dict[str, str]) -> list[dict[str, Any]]:
+    return ok(mcp, "crm.find_contact", args)["candidates"]  # type: ignore[no-any-return]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"name": "Eduardo"},
+        {"name": "Martins"},
+        {"name": "edu mart"},
+        {"name": "Martins Eduardo"},
+        {"name": "EDUARDO MARTINS"},
+        {"first_name": "Eduardo"},
+        {"first_name": "edu"},
+        {"last_name": "Mart"},
+        {"last_name": "Martins"},
+    ],
+)
+def test_find_contact_by_part_of_a_name(server: Callable[..., MCPServer], args: dict[str, str]) -> None:
+    """CERP001-002: a first name alone, a free-text name in any order, and the start of a name all find
+    Eduardo Martins; the soft-deleted Eduardo (1005) never appears."""
+    found = _found(server(), args)
+    assert found[0]["record"]["id"] == 1003
+    assert found[0]["record"]["email"] == "eduardo.martins@unbc.ca"
+    assert 1005 not in _ids([c["record"] for c in found])
+
+
+def test_find_contact_ranks_exact_before_start(server: Callable[..., MCPServer]) -> None:
+    mcp = server()
+    full = _found(mcp, {"name": "Martins Eduardo"})[0]
+    assert (full["score"], full["reasons"]) == (0.7, ["same name"])
+    word = _found(mcp, {"name": "Eduardo"})[0]
+    assert (word["score"], word["reasons"]) == (0.4, ["name matches"])
+    start = _found(mcp, {"name": "edu mart"})[0]
+    assert (start["score"], start["reasons"]) == (0.2, ["name starts with the words given"])
+    assert _found(mcp, {"last_name": "Martins"})[0]["reasons"] == ["same last name"]
+    by_start = _found(mcp, {"last_name": "Mart"})[0]
+    assert by_start["reasons"] == ["last name starts with the text given"]
+    assert by_start["score"] < 0.3
+    both = _found(mcp, {"first_name": "Eduardo", "last_name": "Martins"})[0]
+    assert (both["score"], both["reasons"]) == (0.7, ["same name"])
+
+
+def test_find_contact_ignores_accents_and_needs_every_word(server: Callable[..., MCPServer]) -> None:
+    mcp = server()
+    assert _found(mcp, {"name": "jose algard"})[0]["record"]["id"] == 1004
+    assert _found(mcp, {"last_name": "alg"})[0]["record"]["id"] == 1004
+    assert _found(mcp, {"name": "Eduardo Nordmann"}) == []  # every word must fit the same contact
+    assert _found(mcp, {"last_name": "50%_"}) == []  # LIKE wildcards are literal
+    assert error_code(mcp, "crm.find_contact", {"name": "  "}) == "validation"
+
+
 def test_pipeline(server: Callable[..., MCPServer]) -> None:
     pipe = ok(server(), "crm.pipeline", {"group_by": "stage"})
     assert pipe["open_count"] == 3

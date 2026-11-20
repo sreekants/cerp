@@ -9,6 +9,9 @@
   exceed the write budget (default 200 ms) are logged.
 * :meth:`Databases.check_journal_modes` reports databases that are not in WAL mode. It never changes the
   journal mode or schema of a webos database.
+* Every connection has the SQL function ``cerp_fold(text)`` (:func:`fold`), for matching names without
+  regard to case or accents (CERP001-002). It exists only on cerp's connections and is never stored in a
+  database, so the web UI is unaffected.
 
 This module imports nothing else from cerp (MPC001-005).
 """
@@ -19,12 +22,26 @@ import logging
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 log = logging.getLogger("cerp.data")
+
+# Letters that are distinct letters rather than accented ones, so NFKD does not split them.
+_LETTERS: Final = str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d"})
+
+
+def fold(text: str | None) -> str:
+    """``text`` casefolded with its accents removed ("Ålgård" → "algard", "Bjørn" → "bjorn");
+    ``None`` gives ``""``. Registered on every connection as the SQL function ``cerp_fold``."""
+    if not text:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", str(text).casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).translate(_LETTERS)
 
 
 class UnknownDatasource(KeyError):
@@ -71,6 +88,7 @@ class Databases:
             check_same_thread=False,  # one thread uses each connection; close_all() may run elsewhere
         )
         con.row_factory = sqlite3.Row
+        con.create_function("cerp_fold", 1, fold, deterministic=True)
         con.execute(f"PRAGMA busy_timeout = {int(self._opts.busy_timeout_ms)}")
         con.execute(f"PRAGMA foreign_keys = {'ON' if self._opts.foreign_keys else 'OFF'}")
         if not writable:

@@ -273,6 +273,10 @@ def seed_business(dbroot: Path) -> None:
                 (1001, "Kari", "Nordmann", "kari@acme.no", "+47 912 34 567", 1001, 1000, "555-HOME",
                  "Secret 1"),
                 (1002, "Ola", "Hansen", "ola@acme.no", None, 1001, 1000, None, None),
+                # CERP001-002: found by first name, part of a name, and without accents
+                (1003, "Eduardo", "Martins", "eduardo.martins@unbc.ca", None, 0, 1000, None, None),
+                (1004, "José", "Ålgård", None, None, 0, 1000, None, None),
+                (1005, "Eduardo", "Gone", None, None, 0, -1, None, None),
             ],
         )  # fmt: skip
         _insert(
