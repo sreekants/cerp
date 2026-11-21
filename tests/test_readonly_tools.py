@@ -106,8 +106,8 @@ def _ids(rows: list[dict[str, Any]]) -> list[int]:
 
 EXPECTED = {
     "pm.search_projects", "pm.get_project", "pm.my_tasks", "pm.workload", "pm.board", "pm.timeline",
-    "crm.search_accounts", "crm.get_account", "crm.find_contact", "crm.find_account", "crm.pipeline",
-    "crm.search_contacts", "crm.search_vendors",
+    "crm.search_accounts", "crm.get_account", "crm.get_contact", "crm.find_contact", "crm.find_account",
+    "crm.pipeline", "crm.search_contacts", "crm.search_vendors",
     "crm.forecast", "crm.list_sales_teams", "crm.timeline", "personal.my_day", "personal.weekly_review",
 }  # fmt: skip
 
@@ -363,6 +363,48 @@ def test_customer_360(server: Callable[..., MCPServer]) -> None:
     assert view["products_owned"][0]["handle"] == "crm:inventory_item:1001"
     assert any("receivables" in n for n in view["notes"])
     assert "555-HOME" not in str(view)
+
+
+def test_get_contact(server: Callable[..., MCPServer], tenant: Path) -> None:
+    # MPC001-255: one contact with its business fields, details and project links; personal fields never
+    con = sqlite3.connect(tenant / "crm.s3db")
+    with con:
+        con.execute(
+            "INSERT INTO contact_details (contact_id, department, office, profession, nickname, birthday)"
+            " VALUES (1001, 'Finance', 'Oslo', 'Accountant', 'Kiki', '1980-01-01')"
+        )
+        con.execute("INSERT INTO project_contacts (project_id, contact_id, role) VALUES (1, 1001, 'Sponsor')")
+    con.close()
+    view = ok(server(), "crm.get_contact", {"contact": "crm:contact:1001"})
+    c = view["contact"]
+    assert (c["handle"], c["first_name"], c["title"], c["email"]) == (
+        "crm:contact:1001",
+        "Kari",
+        "CFO",
+        "kari@acme.no",
+    )
+    assert (c["account"], c["account_name"], c["vendor"]) == ("crm:account:1001", "Acme AS", None)
+    assert len(c["version"]) == 32
+    assert view["details"] == {
+        "department": "Finance", "office": "Oslo", "profession": "Accountant",
+        "title": None, "description": None,
+    }  # fmt: skip
+    assert view["projects"] == [{"project": "pm:project:1", "name": "Website rebuild", "role": "Sponsor"}]
+    for secret in ("555-HOME", "Secret 1", "Kiki", "1980-01-01"):
+        assert secret not in str(view)
+
+
+def test_get_contact_missing_deleted_or_forbidden(server: Callable[..., MCPServer]) -> None:
+    mcp = server()
+    assert error_code(mcp, "crm.get_contact", {"contact": "crm:contact:1005"}) == "not_found"  # deleted
+    assert error_code(mcp, "crm.get_contact", {"contact": "crm:contact:9999"}) == "not_found"
+    assert (
+        error_code(server(user="nobody"), "crm.get_contact", {"contact": "crm:contact:1001"}) == "not_found"
+    )
+    view = ok(mcp, "crm.get_contact", {"contact": "crm:contact:1003"})
+    assert view["details"] is None
+    assert view["projects"] == []
+    assert view["contact"]["account"] is None
 
 
 def test_find_contact_and_account(server: Callable[..., MCPServer]) -> None:

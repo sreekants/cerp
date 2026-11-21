@@ -260,3 +260,21 @@ def test_link_and_unlink_project(crm: Callable[..., MCPServer], tenant: Path) ->
     assert error_code(bob, "crm.unlink_contact_project", {"contact": c, "project": "pm:project:3"}) == (
         "not_permitted"
     )
+
+
+def test_update_contact_refuses_a_stale_version(crm: Callable[..., MCPServer], tenant: Path) -> None:
+    # MPC001-163 requirement 3: a save names the version it read; someone else's change in between wins
+    mcp = crm()
+    h = "crm:contact:1002"
+    version = ok(mcp, "crm.get_contact", {"contact": h})["contact"]["version"]
+    rec = ok(mcp, "crm.update_contact", {"contact": h, "location": "Oslo", "version": version})["record"]
+    assert rec["location"] == "Oslo"
+    assert rec["version"] != version
+    assert rec["version"] == ok(mcp, "crm.get_contact", {"contact": h})["contact"]["version"]
+    stale = {"contact": h, "location": "Bergen", "version": version}
+    assert error_code(mcp, "crm.update_contact", stale) == "conflict"
+    assert db(tenant, "SELECT location FROM contacts WHERE id = 1002")[0][0] == "Oslo"
+    # without a version the save goes through as before
+    assert (
+        ok(mcp, "crm.update_contact", {"contact": h, "location": "Bergen"})["record"]["location"] == "Bergen"
+    )

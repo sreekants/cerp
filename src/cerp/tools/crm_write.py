@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from cerp.auth.authorize import Caller
 from cerp.data.records import clean_row
 from cerp.protocol.args import HandleText
-from cerp.protocol.errors import NotFound, ValidationError
+from cerp.protocol.errors import ConflictError, NotFound, ValidationError
 from cerp.tools.context import (
     IDEMPOTENT_WRITE,
     WRITE,
@@ -39,10 +39,12 @@ from cerp.tools.crm import (
     _FIND_ACCOUNT,
     ACCOUNT,
     CONTACT,
+    CONTACT_ROW,
     VENDOR,
     Candidate,
     company_candidates,
     contact_candidates,
+    contact_version,
 )
 from cerp.tools.labels import ACTIVE, BUSINESS_TYPE, with_labels
 from cerp.tools.pm import PROJECT
@@ -71,6 +73,7 @@ Notes = Annotated[str, StringConstraints(max_length=65536)]
 Comments = Annotated[str, StringConstraints(max_length=4096)]
 Role = Annotated[str, StringConstraints(max_length=128, strip_whitespace=True)]
 Status = Literal[1000, 5000]
+Version = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 BusinessType = Literal[0, 1, 2, 3, 4, 5, 6]
 
 _COMPANY_COLS: Final = (
@@ -254,6 +257,9 @@ def _vendor_candidate(row: dict[str, Any]) -> dict[str, Any]:
 def _contact_out(con: sqlite3.Connection, cid: int) -> dict[str, Any]:
     row = _one(con, _CONTACT_OUT, (cid,)) or {"id": cid}
     row["handle"] = handle("crm", "contact", cid)
+    full = _one(con, CONTACT_ROW, (cid,))
+    if full is not None:
+        row["version"] = contact_version(full)
     row["account"] = handle("crm", "account", row.pop("account_id", None))
     row["vendor"] = handle("crm", "vendor", row.pop("vendor_id", None))
     row["projects"] = [
@@ -521,15 +527,23 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         webpage: Web | None = None,
         location: Name64 | None = None,
         status: Status | None = None,
+        version: Version | None = None,
     ) -> Written:
         """Change a contact (handle crm:contact:<id>): name, title, company, description, email, mobile or
         business phone, business address, web page, location or status (1000 Active, 5000 Inactive).
-        Fields you leave out are unchanged; an empty string clears a text field."""
+        Fields you leave out are unchanged; an empty string clears a text field. Give `version` from
+        crm.get_contact (or the last change) and the save is refused if the contact changed since."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         cid = record_id(contact, "crm", "contact", "contact")
         with ctx.writer("crm") as con:
             _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            if version is not None:
+                current = _one(con, CONTACT_ROW, (cid,))
+                if current is None or contact_version(current) != version:
+                    raise ConflictError(
+                        f"contact {contact} changed since you read it; read it again and retry"
+                    )
             con.execute(
                 _UPDATE_CONTACT,
                 {

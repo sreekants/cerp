@@ -1,4 +1,4 @@
-"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -256, -268, -269, -272, -276, -289; CERP001-002).
+"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -255, -256, -268, -269, -272, -276, -289; CERP001-002).
 
 Codes are labelled from ``lang.en.s3db`` (``crm.md`` §3, MPC001-249): sales stages, account and contact
 status, business type, activity type and priority, opportunity priority and source. An opportunity is open
@@ -34,6 +34,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field
 
+from cerp.data.records import concurrency_token
 from cerp.data.sqlite import fold
 from cerp.protocol.args import HandleText, ShortText
 from cerp.protocol.errors import NotFound, ValidationError
@@ -110,10 +111,17 @@ READS: Final[Reads] = {
         "mobile",
         "business_phone",
         "business_address",
+        "business_fax",
+        "pager",
+        "webpage",
+        "location",
+        "categories",
         "account_id",
         "vendor_id",
         "status",
     ),
+    ("crm", "contact_details"): ("contact_id", "department", "office", "profession", "title", "description"),
+    ("crm", "project_contacts"): ("project_id", "contact_id", "role"),
     ("crm", "vendors"): (
         "id",
         "name",
@@ -277,6 +285,21 @@ _PROJECTS_OF = """
 SELECT id, name, stage, start_date, end_date FROM projects WHERE account_id = ?
 ORDER BY start_date DESC, id DESC LIMIT ?
 """
+CONTACT_ROW: Final = """
+SELECT id, first_name, last_name, title, company, description, email, mobile, pager, business_phone,
+       business_fax, business_address, webpage, location, categories, account_id, vendor_id, status
+FROM contacts WHERE id = ?
+"""
+_DETAILS_OF = """
+SELECT department, office, profession, title, description FROM contact_details
+WHERE contact_id = ? ORDER BY id LIMIT 1
+"""
+_ACCOUNT_NAME = "SELECT name FROM accounts WHERE id = ?"
+_VENDOR_NAME = "SELECT name FROM vendors WHERE id = ?"
+_PROJECT_LINKS_OF = (
+    "SELECT project_id, role FROM project_contacts WHERE contact_id = ? ORDER BY project_id LIMIT ?"
+)
+_PROJECT_NAMES = "SELECT id, name, stage FROM projects WHERE id = ?"
 _FIND_CONTACT = """
 SELECT id, first_name, last_name, company, email, mobile, business_phone, account_id, status
 FROM contacts
@@ -371,6 +394,16 @@ class Customer360(BaseModel):
     projects: list[dict[str, Any]] | None = None
     products_owned: list[dict[str, Any]] | None = None
     notes: list[str] = Field(description="What this overview does not include, and why")
+
+
+class ContactView(BaseModel):
+    contact: dict[str, Any] = Field(description="The contact; `version` is needed by crm.update_contact")
+    details: dict[str, Any] | None = Field(
+        default=None, description="Department, office, profession; null if the contact has none"
+    )
+    projects: list[dict[str, Any]] | None = Field(
+        default=None, description="Projects the contact is on, with the role; null without project rights"
+    )
 
 
 class Candidate(BaseModel):
@@ -564,6 +597,12 @@ def _contact(row: dict[str, Any]) -> dict[str, Any]:
     if "account_id" in row:
         row["account"] = handle("crm", "account", row.pop("account_id"))
     return with_labels(row, status=ACTIVE)
+
+
+def contact_version(row: dict[str, Any]) -> str:
+    """The contact's concurrency token (MPC001-163): a hash of its :data:`CONTACT_ROW` columns, so
+    crm.update_contact can refuse a save if the contact changed since it was read."""
+    return concurrency_token(row)
 
 
 def contact_candidates(
@@ -832,6 +871,50 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         )
 
     reg(find_contact, "crm.find_contact", "Find a contact")
+
+    def get_contact(contact: HandleText) -> ContactView:
+        """One contact (handle crm:contact:<id>) with all its business fields: names, title, company,
+        description, email, phones, business address, web page, location, categories and status; the
+        account or vendor it belongs to; department, office and profession; the projects it is on and its
+        role there; and `version`, which crm.update_contact uses to refuse a save if someone changed the
+        contact meanwhile. Personal fields (home address and phone, birthday, spouse, nickname) are never
+        returned. Find the handle with crm.find_contact or crm.search_contacts."""
+        caller = ctx.caller()
+        ctx.require_record(caller, CONTACT, f"contact {contact}")
+        cid = record_id(contact, "crm", "contact", "contact")
+        row = ctx.one("crm", CONTACT_ROW, (cid,))
+        if row is None or str(row.get("status")) == "-1":
+            raise NotFound(f"contact {contact} not found")
+        version = contact_version(row)
+        out = dict(row)
+        out["handle"] = handle("crm", "contact", cid)
+        aid, vid = out.pop("account_id", None), out.pop("vendor_id", None)
+        out["account"] = handle("crm", "account", aid) if aid else None
+        out["vendor"] = handle("crm", "vendor", vid) if vid else None
+        if aid and ctx.allowed(caller, ACCOUNT):
+            named = ctx.one("crm", _ACCOUNT_NAME, (aid,))
+            out["account_name"] = named["name"] if named else None
+        if vid and ctx.allowed(caller, VENDOR):
+            named = ctx.one("crm", _VENDOR_NAME, (vid,))
+            out["vendor_name"] = named["name"] if named else None
+        out["version"] = version
+        details = ctx.one("crm", _DETAILS_OF, (cid,))
+        view = ContactView(contact=with_labels(out, status=ACTIVE), details=details)
+        if ctx.allowed(caller, PROJECT):
+            links = []
+            for r in ctx.rows("crm", _PROJECT_LINKS_OF, (cid, SECTION)):
+                project = ctx.one("pm", _PROJECT_NAMES, (r["project_id"],))
+                links.append(
+                    {
+                        "project": handle("pm", "project", r["project_id"]),
+                        "name": project["name"] if project else None,
+                        "role": r["role"],
+                    }
+                )
+            view.projects = links
+        return view
+
+    reg(get_contact, "crm.get_contact", "Contact details")
 
     def find_account(
         *, name: ShortText | None = None, website: ShortText | None = None, phone: ShortText | None = None
