@@ -107,6 +107,7 @@ def _ids(rows: list[dict[str, Any]]) -> list[int]:
 EXPECTED = {
     "pm.search_projects", "pm.get_project", "pm.my_tasks", "pm.workload", "pm.board", "pm.timeline",
     "crm.search_accounts", "crm.get_account", "crm.find_contact", "crm.find_account", "crm.pipeline",
+    "crm.search_contacts", "crm.search_vendors",
     "crm.forecast", "crm.list_sales_teams", "crm.timeline", "personal.my_day", "personal.weekly_review",
 }  # fmt: skip
 
@@ -320,6 +321,32 @@ def test_search_accounts(server: Callable[..., MCPServer]) -> None:
     assert page["rows"][0]["type_label"] == "Private Company"
     assert page["rows"][0]["status_label"] == "Active"
     assert _ids(ok(mcp, "crm.search_accounts", {"type": 1})["rows"]) == [1002]  # 1003 is soft-deleted
+
+
+def test_search_contacts_by_description_and_title(server: Callable[..., MCPServer]) -> None:
+    """MPC001-289: words in the description or the title, deleted contacts left out, personal fields never."""
+    mcp = server()
+    page = ok(mcp, "crm.search_contacts", {"text": "ecologist"})
+    assert _ids(page["rows"]) == [1003, 1004]  # by last name (SQLite puts Å after M); 1005 is deleted
+    assert page["rows"][0]["handle"] == "crm:contact:1003"
+    assert "home_phone" not in page["rows"][0]
+    assert _ids(ok(mcp, "crm.search_contacts", {"text": "cfo"})["rows"]) == [1001]
+    assert _ids(ok(mcp, "crm.search_contacts", {"text": "cfo", "account": "crm:account:1002"})["rows"]) == []
+    assert ok(mcp, "crm.search_contacts", {"text": "Martins"})["rows"] == []  # names are crm.find_contact's
+    assert ok(mcp, "crm.search_contacts", {"text": "%"})["rows"] == []  # LIKE wildcards are literal
+    assert error_code(mcp, "crm.search_contacts", {"text": "  "}) == "validation"
+
+
+def test_search_vendors(server: Callable[..., MCPServer]) -> None:
+    """MPC001-289: words in the name, description or comments; Vendor rights; deleted vendors left out."""
+    mcp = server()
+    assert _ids(ok(mcp, "crm.search_vendors", {"text": "ecology"})["rows"]) == [1002]  # 1003 deleted
+    assert _ids(ok(mcp, "crm.search_vendors", {"text": "toner"})["rows"]) == [1001]
+    rows = ok(mcp, "crm.search_vendors")["rows"]
+    assert _ids(rows) == [1002, 1001]
+    assert rows[0]["handle"] == "crm:vendor:1002"
+    assert rows[0]["status_label"] == "Active"
+    assert error_code(server(user="bob"), "crm.search_vendors") == "not_permitted"
 
 
 def test_customer_360(server: Callable[..., MCPServer]) -> None:

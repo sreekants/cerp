@@ -268,15 +268,17 @@ def seed_business(dbroot: Path) -> None:
             crm,
             "contacts",
             ("id", "first_name", "last_name", "email", "mobile", "account_id", "status", "home_phone",
-             "home_address"),
+             "home_address", "title", "description"),
             [
                 (1001, "Kari", "Nordmann", "kari@acme.no", "+47 912 34 567", 1001, 1000, "555-HOME",
-                 "Secret 1"),
-                (1002, "Ola", "Hansen", "ola@acme.no", None, 1001, 1000, None, None),
+                 "Secret 1", "CFO", None),
+                (1002, "Ola", "Hansen", "ola@acme.no", None, 1001, 1000, None, None, None, None),
                 # CERP001-002: found by first name, part of a name, and without accents
-                (1003, "Eduardo", "Martins", "eduardo.martins@unbc.ca", None, 0, 1000, None, None),
-                (1004, "José", "Ålgård", None, None, 0, 1000, None, None),
-                (1005, "Eduardo", "Gone", None, None, 0, -1, None, None),
+                # MPC001-289: found by a word in the description
+                (1003, "Eduardo", "Martins", "eduardo.martins@unbc.ca", None, 0, 1000, None, None, None,
+                 "Freshwater ecologist, salmon habitat"),
+                (1004, "José", "Ålgård", None, None, 0, 1000, None, None, "Ecologist", None),
+                (1005, "Eduardo", "Gone", None, None, 0, -1, None, None, None, "Ecologist, deleted"),
             ],
         )  # fmt: skip
         _insert(
@@ -329,8 +331,45 @@ def seed_business(dbroot: Path) -> None:
         _insert(
             crm,
             "vendors",
-            ("id", "name", "owner_id", "owner", "status", "website", "phone", "contact_id"),
-            [(1001, "Parts Supply AS", 2, "Alice Andersen", 1000, "parts.no", "+47 22 00 11 22", 0)],
+            (
+                "id",
+                "name",
+                "owner_id",
+                "owner",
+                "status",
+                "website",
+                "phone",
+                "contact_id",
+                "description",
+                "comments",
+            ),
+            [
+                (
+                    1001,
+                    "Parts Supply AS",
+                    2,
+                    "Alice Andersen",
+                    1000,
+                    "parts.no",
+                    "+47 22 00 11 22",
+                    0,
+                    "Printer parts and toner",
+                    None,
+                ),
+                (
+                    1002,
+                    "Field Kit Ltd",
+                    2,
+                    "Alice Andersen",
+                    1000,
+                    None,
+                    None,
+                    0,
+                    None,
+                    "Ecology survey equipment",
+                ),
+                (1003, "Old Supplier", 2, "Alice Andersen", -1, None, None, 0, "Ecology", None),
+            ],
         )
         _insert(crm, "sales_teams", ("id", "name", "owner"), [(1, "Nordic", "Alice Andersen")])
         _insert(

@@ -1,4 +1,4 @@
-"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -256, -268, -269, -272, -276; CERP001-002).
+"""Read-only CRM tools: ``crm.*`` (MPC001-252, -253, -256, -268, -269, -272, -276, -289; CERP001-002).
 
 Codes are labelled from ``lang.en.s3db`` (``crm.md`` §3, MPC001-249): sales stages, account and contact
 status, business type, activity type and priority, opportunity priority and source. An opportunity is open
@@ -17,6 +17,9 @@ Decisions recorded for the read-only MVP:
 * **Finding a contact** (CERP001-002) also works from a first name alone or a free-text ``name``, whose
   words each match the start of a word of the first or last name, ignoring case and accents
   (``cerp_fold``, :func:`cerp.data.sqlite.fold`). An exact match ranks above a match by the start.
+* **Searching by description** (MPC001-289): ``crm.search_contacts`` matches words in a contact's
+  description or title, and ``crm.search_vendors`` words in a vendor's name, description or comments, so a
+  question such as "who are the ecologists?" can be answered. Vendors are guarded by ``Vendor`` rights.
 * **Timeline** has no stage history to draw on (``crm.md``: none is kept); it shows when each
   opportunity was created, its expected close and its current stage.
 """
@@ -72,7 +75,10 @@ INSTALLED: Final = Guard("installed base", model_key="objects/inventories/invent
 TICKET: Final = Guard("tickets", model_key="objects/support/ticket")
 QUOTE: Final = Guard("quotes", privilege="Opportunity")
 TEAM: Final = Guard("sales teams", privilege="Opportunity")
-GUARDS: Final = (ACCOUNT, CONTACT, OPPORTUNITY, ACTIVITY, REMINDER, INSTALLED, TICKET, QUOTE, TEAM, PROJECT)
+VENDOR: Final = Guard("vendors", model_key="objects/inventories/vendor")
+GUARDS: Final = (
+    ACCOUNT, CONTACT, OPPORTUNITY, ACTIVITY, REMINDER, INSTALLED, TICKET, QUOTE, TEAM, PROJECT, VENDOR,
+)  # fmt: skip
 
 READS: Final[Reads] = {
     ("crm", "accounts"): (
@@ -98,6 +104,7 @@ READS: Final[Reads] = {
         "first_name",
         "last_name",
         "title",
+        "description",
         "company",
         "email",
         "mobile",
@@ -106,6 +113,20 @@ READS: Final[Reads] = {
         "account_id",
         "vendor_id",
         "status",
+    ),
+    ("crm", "vendors"): (
+        "id",
+        "name",
+        "description",
+        "comments",
+        "owner",
+        "type",
+        "status",
+        "rating",
+        "phone",
+        "website",
+        "contact_id",
+        "modification_date",
     ),
     ("crm", "opportunities"): (
         "id",
@@ -192,6 +213,28 @@ WHERE IFNULL(status, 0) <> -1
   AND (:rating IS NULL OR rating = :rating)
   AND (:owned_by IS NULL OR owner LIKE :owned_by ESCAPE '\\')
   AND (:team IS NULL OR sales_team_id = :team)
+ORDER BY CASE WHEN :sort = 'name' THEN name END COLLATE NOCASE,
+         CASE WHEN :sort = 'modified' THEN modification_date END DESC, id
+LIMIT :limit OFFSET :offset
+"""
+_SEARCH_CONTACTS = """
+SELECT id, first_name, last_name, title, description, company, email, mobile, business_phone, account_id,
+       vendor_id, status
+FROM contacts
+WHERE IFNULL(status, 0) <> -1
+  AND (description LIKE :text ESCAPE '\\' OR title LIKE :text ESCAPE '\\')
+  AND (:account IS NULL OR account_id = :account)
+ORDER BY last_name COLLATE NOCASE, first_name COLLATE NOCASE, id
+LIMIT :limit OFFSET :offset
+"""
+_SEARCH_VENDORS = """
+SELECT id, name, description, comments, owner, type, status, rating, phone, website, contact_id,
+       modification_date
+FROM vendors
+WHERE IFNULL(status, 0) <> -1
+  AND (:text IS NULL OR name LIKE :text ESCAPE '\\' OR description LIKE :text ESCAPE '\\'
+       OR comments LIKE :text ESCAPE '\\')
+  AND (:status IS NULL OR status = :status)
 ORDER BY CASE WHEN :sort = 'name' THEN name END COLLATE NOCASE,
          CASE WHEN :sort = 'modified' THEN modification_date END DESC, id
 LIMIT :limit OFFSET :offset
@@ -509,6 +552,13 @@ def _account(row: dict[str, Any]) -> dict[str, Any]:
     return with_labels(row, type=BUSINESS_TYPE, status=ACTIVE)
 
 
+def _vendor(row: dict[str, Any]) -> dict[str, Any]:
+    row["handle"] = handle("crm", "vendor", row["id"])
+    if "contact_id" in row:
+        row["contact"] = handle("crm", "contact", row.pop("contact_id"))
+    return with_labels(row, type=BUSINESS_TYPE, status=ACTIVE)
+
+
 def _contact(row: dict[str, Any]) -> dict[str, Any]:
     row["handle"] = handle("crm", "contact", row["id"])
     if "account_id" in row:
@@ -795,6 +845,73 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         return Candidates(candidates=company_candidates(ctx, _FIND_ACCOUNT, name, website, phone))
 
     reg(find_account, "crm.find_account", "Find an account")
+
+    def search_contacts(
+        *,
+        text: ShortText,
+        account: HandleText | None = None,
+        limit: int = 25,
+        cursor: CursorText | None = None,
+    ) -> Page:
+        """Find contacts by words in their description or job title, such as a profession ("ecologist")
+        or a role ("CFO"), optionally only those of one customer (handle crm:account:<id>). To find a
+        person by name, email or phone use crm.find_contact. Page with `cursor` (limit 1-100)."""
+        caller = ctx.caller()
+        ctx.require(caller, CONTACT)
+        if not text.strip():
+            raise ValidationError("give a word to look for", field="text")
+        aid = record_id(account, "crm", "account", "account") if account else None
+        args = {"text": text, "account": account, "limit": limit}
+        size = ctx.page_size(limit)
+        offset = ctx.offset("crm.search_contacts", args, caller, cursor)
+        rows = ctx.rows(
+            "crm",
+            _SEARCH_CONTACTS,
+            {"text": like(text.strip()), "account": aid, "limit": size + 1, "offset": offset},
+        )
+        return Page(
+            rows=[_contact(r) for r in rows[:size]],
+            next_cursor=ctx.next_cursor(
+                "crm.search_contacts", args, caller, offset=offset, limit=size, fetched=len(rows)
+            ),
+        )
+
+    reg(search_contacts, "crm.search_contacts", "Search contacts")
+
+    def search_vendors(
+        *,
+        text: ShortText | None = None,
+        status: int | None = None,
+        sort: Literal["name", "modified"] = "name",
+        limit: int = 25,
+        cursor: CursorText | None = None,
+    ) -> Page:
+        """Find vendors (suppliers) by words in the name, description or comments, or by status (1000
+        Active, 5000 Inactive). Page with `cursor` (limit 1-100)."""
+        caller = ctx.caller()
+        ctx.require(caller, VENDOR)
+        args = {"text": text, "status": status, "sort": sort, "limit": limit}
+        size = ctx.page_size(limit)
+        offset = ctx.offset("crm.search_vendors", args, caller, cursor)
+        rows = ctx.rows(
+            "crm",
+            _SEARCH_VENDORS,
+            {
+                "text": like(text.strip()) if text and text.strip() else None,
+                "status": status,
+                "sort": sort,
+                "limit": size + 1,
+                "offset": offset,
+            },
+        )
+        return Page(
+            rows=[_vendor(r) for r in rows[:size]],
+            next_cursor=ctx.next_cursor(
+                "crm.search_vendors", args, caller, offset=offset, limit=size, fetched=len(rows)
+            ),
+        )
+
+    reg(search_vendors, "crm.search_vendors", "Search vendors")
 
     def _open_opps(
         sales_team_id: int | None, region_id: int | None, industry_id: int | None, owned_by: str | None

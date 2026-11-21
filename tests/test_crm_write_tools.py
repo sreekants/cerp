@@ -130,7 +130,7 @@ def test_vendor_lifecycle(crm: Callable[..., MCPServer], tenant: Path) -> None:
     assert out["record"] is None
     assert out["duplicates"][0]["record"]["handle"] == "crm:vendor:1001"
     rec = ok(mcp, "crm.create_vendor", {"name": "Bolt Works", "website": "bolts.example"})["record"]
-    assert rec["handle"] == "crm:vendor:1002"
+    assert rec["handle"] == "crm:vendor:1004"
     assert rec["status"] == 1000
     rec = ok(mcp, "crm.update_vendor", {"vendor": rec["handle"], "description": "Fasteners", "status": 5000})[
         "record"
@@ -140,7 +140,7 @@ def test_vendor_lifecycle(crm: Callable[..., MCPServer], tenant: Path) -> None:
     assert ok(mcp, "crm.delete_vendor", {"vendor": rec["handle"]})["record"]["status"] == -1
     assert error_code(mcp, "crm.update_vendor", {"vendor": rec["handle"], "name": "x"}) == "not_found"
     assert error_code(crm("bob"), "crm.create_vendor", {"name": "x"}) == "not_permitted"
-    assert db(tenant, "SELECT owner_id FROM vendors WHERE id = 1002")[0][0] == 2
+    assert db(tenant, "SELECT owner_id FROM vendors WHERE id = 1004")[0][0] == 2
 
 
 # ---------------------------------------------------------------- contacts

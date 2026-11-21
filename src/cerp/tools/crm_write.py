@@ -39,6 +39,7 @@ from cerp.tools.crm import (
     _FIND_ACCOUNT,
     ACCOUNT,
     CONTACT,
+    VENDOR,
     Candidate,
     company_candidates,
     contact_candidates,
@@ -46,7 +47,6 @@ from cerp.tools.crm import (
 from cerp.tools.labels import ACTIVE, BUSINESS_TYPE, with_labels
 from cerp.tools.pm import PROJECT
 
-VENDOR: Final = Guard("vendors", model_key="objects/inventories/vendor")
 PROJECT_CONTACT: Final = Guard("project contacts", model_key="objects/sales/project_contact")
 GUARDS: Final = (ACCOUNT, CONTACT, VENDOR, PROJECT_CONTACT, PROJECT)
 

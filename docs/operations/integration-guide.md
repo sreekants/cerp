@@ -87,7 +87,7 @@ Three packs of read-only tools are switched on with `tools.packs`:
 | Pack | Tools |
 |---|---|
 | `pm` | `pm.search_projects`, `pm.get_project`, `pm.my_tasks`, `pm.workload`, `pm.board`, `pm.timeline` |
-| `crm` | `crm.search_accounts`, `crm.get_account`, `crm.find_contact`, `crm.find_account`, `crm.pipeline`, `crm.forecast`, `crm.list_sales_teams`, `crm.timeline` |
+| `crm` | `crm.search_accounts`, `crm.get_account`, `crm.find_contact`, `crm.find_account`, `crm.search_contacts`, `crm.search_vendors`, `crm.pipeline`, `crm.forecast`, `crm.list_sales_teams`, `crm.timeline` |
 | `personal` | `personal.my_day`, `personal.weekly_review` |
 
 They need the model registry and the webos `security.s3db` (datasource `security`); startup stops, listing
