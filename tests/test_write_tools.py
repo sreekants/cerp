@@ -363,11 +363,11 @@ def test_list_version(writer: Callable[..., MCPServer], tenant: Path) -> None:
 def test_reminder_version(writer: Callable[..., MCPServer], tenant: Path) -> None:
     mcp = writer()
     day = ok(mcp, "personal.weekly_review", {"stale_days": 1})
-    seen = next(w for w in day["stale_waiting_fors"] if w["id"] == 1)["version"]
+    seen = next(w for w in day["waiting_fors"] if w["id"] == 1)["version"]
     renamed = ok(mcp, "personal.rename_reminder", {"reminder": "personal:waiting:1", "title": "Contract",
                                                    "expected_version": seen})["reminder"]  # fmt: skip
     review = ok(mcp, "personal.weekly_review", {"stale_days": 1})
-    assert next(w for w in review["stale_waiting_fors"] if w["id"] == 1)["version"] == renamed["version"]
+    assert next(w for w in review["waiting_fors"] if w["id"] == 1)["version"] == renamed["version"]
     for tool, args in (("personal.set_reminder_status", {"status": 70000}), ("personal.delete_reminder", {})):
         assert (
             error_code(mcp, tool, {"reminder": "personal:waiting:1", **args, "expected_version": seen})

@@ -658,13 +658,16 @@ def test_weekly_review(server: Callable[..., MCPServer]) -> None:
     assert _ids(review["overdue_tasks"]) == [2]
     assert _ids(review["tasks_due_next_week"]) == [9]
     assert [m["title"] for m in review["milestones_next_week"]] == ["Launch"]
-    assert [w["title"] for w in review["stale_waiting_fors"]] == ["Signed contract"]
+    assert [(w["title"], w["stale"]) for w in review["waiting_fors"]] == [("Signed contract", True)]
+    assert review["waiting_fors"][0]["age_days"] == 34  # created 2026-10-01, today 2026-11-04
+    fresh = ok(server(), "personal.weekly_review", {"stale_days": 60})["waiting_fors"]
+    assert [(w["title"], w["stale"]) for w in fresh] == [("Signed contract", False)]  # listed all the same
     assert [m["title"] for m in review["old_maybes"]] == ["Learn Rust"]
 
 
 def test_personal_records_are_never_shared_even_with_admin(server: Callable[..., MCPServer]) -> None:
     review = ok(server(user="admin"), "personal.weekly_review")
-    assert review["stale_waiting_fors"] == []
+    assert review["waiting_fors"] == []
     assert review["old_maybes"] == []
 
 

@@ -111,7 +111,9 @@ class WeeklyReview(BaseModel):
     as_of: str
     next_week: str = Field(description="Monday to Sunday of next week")
     overdue_tasks: list[dict[str, Any]] | None
-    stale_waiting_fors: list[dict[str, Any]] = Field(description="Open waiting-fors older than stale_days")
+    waiting_fors: list[dict[str, Any]] = Field(
+        description="Every open waiting-for, oldest first, with age_days and stale (older than stale_days)"
+    )
     old_maybes: list[dict[str, Any]] = Field(description="Open maybes created more than 30 days ago")
     milestones_next_week: list[dict[str, Any]] | None
     tasks_due_next_week: list[dict[str, Any]] | None
@@ -200,8 +202,9 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
     reg(my_day, "personal.my_day", "My day")
 
     def weekly_review(stale_days: int = 14) -> WeeklyReview:
-        """Your weekly review, for you only: overdue tasks, open waiting-fors older than `stale_days`
-        (default 14), maybes older than a month, and next week's milestones and due tasks."""
+        """Your weekly review, for you only: overdue tasks, every open waiting-for with its age in days and
+        `stale` true when older than `stale_days` (default 14), maybes older than a month, and next week's
+        milestones and due tasks."""
         caller = ctx.caller()
         now = ctx.now()
         today = now.date()
@@ -213,12 +216,14 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             tasks = open_tasks_for(ctx, caller.user_id)
         else:
             not_shown.append("tasks")
-        stale_before = stamp(now - dt.timedelta(days=max(1, stale_days)))
-        waitings = [
-            _waiting(r)
-            for r in ctx.rows("personal", _WAITINGS, {"user": caller.user_id})
-            if (r.get("creation_time") or "") < stale_before
-        ]
+        waitings = []  # all open ones: a review never hides a waiting-for (owner, 2026-11-26)
+        for r in ctx.rows("personal", _WAITINGS, {"user": caller.user_id}):
+            made = parse_day(r.get("creation_time"))
+            age = (today - made).days if made else None
+            waitings.append(
+                {**_waiting(r), "age_days": age, "stale": age is not None and age > max(1, stale_days)}
+            )
+        waitings.sort(key=lambda w: (w["age_days"] is None, -(w["age_days"] or 0), w["id"]))
         maybes = [
             {"handle": handle("personal", "maybe", r["id"]), **r}
             for r in ctx.rows(
@@ -250,7 +255,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             overdue_tasks=None
             if tasks is None
             else [t for t in tasks if (d := parse_day(t["due_date"])) and d < today],
-            stale_waiting_fors=waitings,
+            waiting_fors=waitings,
             old_maybes=maybes,
             milestones_next_week=milestones,
             tasks_due_next_week=None
