@@ -15,10 +15,11 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Collection
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import mcp_types
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
@@ -114,8 +115,33 @@ def _with_correlation(err: MCPError, cid: str) -> MCPError:
     return MCPError(err.code, err.message, merged)
 
 
+_ARGS_ERROR: Final = re.compile(
+    r"validation errors? for \w+Arguments\n(?P<field>[\w.]+)\n\s+(?P<message>[^\[\n]+?)\s*(?:\[|\n|$)"
+)
+_UNKNOWN_TOOL: Final = re.compile(r"^Unknown tool: (?P<name>\S{1,200})$")
+
+
+def sdk_error(text: str) -> dict[str, Any]:
+    """A structured error for a tool error the SDK made itself (CERP001-003 G11): arguments rejected by the
+    input schema are ``validation`` with the field and the reason, an unknown tool is ``not_found``. Values
+    are not echoed beyond pydantic's own one-line reason."""
+    found = _ARGS_ERROR.search(text)
+    if found is not None:
+        return {
+            "code": "validation",
+            "message": found["message"].strip()[:300],
+            "field": found["field"],
+            "retryable": False,
+        }
+    unknown = _UNKNOWN_TOOL.match(text.strip())
+    if unknown is not None:
+        return {"code": "not_found", "message": f"no tool named {unknown['name']}", "retryable": False}
+    return {"code": "tool_error", "message": "the call could not be run", "retryable": False}
+
+
 def _with_tool_correlation(result: dict[str, Any], cid: str) -> dict[str, Any]:
-    """Tool errors the SDK makes itself (e.g. unknown tool) carry no correlation id; add one (MPC001-012)."""
+    """Tool errors the SDK makes itself (unknown tool, arguments the schema refuses) carry no correlation id
+    or structure; add both (MPC001-012, CERP001-003 G11)."""
     sc = result.get("structuredContent")
     if isinstance(sc, dict):
         err = sc.get("error")
@@ -123,8 +149,25 @@ def _with_tool_correlation(result: dict[str, Any], cid: str) -> dict[str, Any]:
             return result
         if isinstance(err, dict):
             return {**result, "structuredContent": {**sc, "error": {**err, "correlation_id": cid}}}
-        return {**result, "structuredContent": {**sc, "error": {"code": "tool_error", "correlation_id": cid}}}
-    return {**result, "structuredContent": {"error": {"code": "tool_error", "correlation_id": cid}}}
+    content = result.get("content")
+    text = ""
+    if isinstance(content, list) and content and isinstance(content[0], dict):
+        text = str(content[0].get("text") or "")
+    body = {**sdk_error(text), "correlation_id": cid}
+    return {**result, "structuredContent": {**(sc if isinstance(sc, dict) else {}), "error": body}}
+
+
+def _trace_id(ctx: ServerRequestContext[Any, Any]) -> str | None:
+    """The request's trace id: a W3C ``traceparent`` (MPC001-112) or, failing that, a bare 32-hex id in
+    ``_meta.trace_id`` or the ``X-Trace-Id`` header, as the chatbot sends it (CERP001-003 G13)."""
+    found = correlation.parse_traceparent(_traceparent(ctx))
+    if found is not None:
+        return found
+    meta = ctx.params.get("_meta") if isinstance(ctx.params, dict) else None
+    if isinstance(meta, dict) and (found := correlation.parse_trace_id(meta.get("trace_id"))) is not None:
+        return found
+    headers = getattr(ctx.request, "headers", None)
+    return correlation.parse_trace_id(headers.get("x-trace-id")) if headers is not None else None
 
 
 def _traceparent(ctx: ServerRequestContext[Any, Any]) -> str | None:
@@ -183,7 +226,7 @@ class RequestMiddleware:
     async def __call__(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
         cid = correlation.new_correlation_id()
         token = correlation.bind(cid)
-        trace_token = correlation.bind_trace(correlation.parse_traceparent(_traceparent(ctx)))
+        trace_token = correlation.bind_trace(_trace_id(ctx))
         call_token = open_call()
         started = time.perf_counter()
         name = ctx.params.get("name") if ctx.params and ctx.method == "tools/call" else None

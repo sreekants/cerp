@@ -21,9 +21,9 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, StringConstraints
 
 from cerp.auth.authorize import Caller
-from cerp.data.records import clean_row
+from cerp.data.records import clean_row, concurrency_token
 from cerp.protocol.args import HandleText
-from cerp.protocol.errors import NotFound, ValidationError
+from cerp.protocol.errors import NotFound, StaleError, ValidationError
 from cerp.tools.context import (
     IDEMPOTENT_WRITE,
     WRITE,
@@ -38,7 +38,11 @@ from cerp.tools.context import (
 from cerp.tools.crm import (
     _FIND_ACCOUNT,
     ACCOUNT,
+    ACCOUNT_FULL,
     CONTACT,
+    CONTACT_FULL,
+    VENDOR,
+    VENDOR_FULL,
     Candidate,
     company_candidates,
     contact_candidates,
@@ -46,7 +50,6 @@ from cerp.tools.crm import (
 from cerp.tools.labels import ACTIVE, BUSINESS_TYPE, with_labels
 from cerp.tools.pm import PROJECT
 
-VENDOR: Final = Guard("vendors", model_key="objects/inventories/vendor")
 PROJECT_CONTACT: Final = Guard("project contacts", model_key="objects/sales/project_contact")
 GUARDS: Final = (ACCOUNT, CONTACT, VENDOR, PROJECT_CONTACT, PROJECT)
 
@@ -71,6 +74,7 @@ Notes = Annotated[str, StringConstraints(max_length=65536)]
 Comments = Annotated[str, StringConstraints(max_length=4096)]
 Role = Annotated[str, StringConstraints(max_length=128, strip_whitespace=True)]
 Status = Literal[1000, 5000]
+Version = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 BusinessType = Literal[0, 1, 2, 3, 4, 5, 6]
 
 _COMPANY_COLS: Final = (
@@ -263,6 +267,22 @@ def _contact_out(con: sqlite3.Connection, cid: int) -> dict[str, Any]:
     return with_labels(row, status=ACTIVE)
 
 
+def _unchanged(con: sqlite3.Connection, statement: str, rid: int, what: str, expected: str | None) -> None:
+    """Inside the write transaction: refuse with ``stale`` if the record is no longer the one read (G8)."""
+    if expected is None:
+        return
+    row = _one(con, statement, (rid,))
+    if row is None:
+        raise NotFound(f"{what} not found")
+    version = concurrency_token(row)
+    if version != expected:
+        raise StaleError(
+            f"{what} changed since you read it, so nothing was changed. Show what it holds now; ask again.",
+            field="expected_version",
+            current={**row, "version": version},
+        )
+
+
 def _likely(found: list[Candidate]) -> list[Candidate]:
     return [c for c in found if c.score >= LIKELY]
 
@@ -337,14 +357,18 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         billing_address: LongAddress | None = None,
         shipping_address: LongAddress | None = None,
         comments: Comments | None = None,
+        expected_version: Version | None = None,
     ) -> Written:
         """Change a customer account (handle crm:account:<id>). Fields you leave out are unchanged; an
-        empty string clears a text field. Status: 1000 Active, 5000 Inactive."""
+        empty string clears a text field. Status: 1000 Active, 5000 Inactive.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, ACCOUNT, "Edit", "change accounts")
         aid = record_id(account, "crm", "account", "account")
         with ctx.writer("crm") as con:
             _live(con, _ACCOUNT_ROW, aid, f"account {account}")
+            _unchanged(con, ACCOUNT_FULL, aid, f"account {account}", expected_version)
             con.execute(
                 _UPDATE_ACCOUNT,
                 {
@@ -361,14 +385,17 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(update_account, "crm.update_account", "Change a customer account", IDEMPOTENT_WRITE)
 
-    def delete_account(account: HandleText) -> Written:
+    def delete_account(account: HandleText, expected_version: Version | None = None) -> Written:
         """Delete a customer account (handle crm:account:<id>): it is marked deleted (status -1) and hidden;
-        nothing is erased. Its contacts stay linked to it."""
+        nothing is erased. Its contacts stay linked to it.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, ACCOUNT, "Delete", "delete accounts")
         aid = record_id(account, "crm", "account", "account")
         with ctx.writer("crm") as con:
             _live(con, _ACCOUNT_ROW, aid, f"account {account}")
+            _unchanged(con, ACCOUNT_FULL, aid, f"account {account}", expected_version)
             con.execute(_DELETE_ACCOUNT, (now(), aid))
             return Written(record=_company(_one(con, _ACCOUNT_OUT, (aid,)) or {"id": aid}, "account"))
 
@@ -427,14 +454,18 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         billing_address: LongAddress | None = None,
         shipping_address: LongAddress | None = None,
         comments: Comments | None = None,
+        expected_version: Version | None = None,
     ) -> Written:
         """Change a vendor (handle crm:vendor:<id>). Fields you leave out are unchanged; an empty string
-        clears a text field. Status: 1000 Active, 5000 Inactive."""
+        clears a text field. Status: 1000 Active, 5000 Inactive.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, VENDOR, "Edit", "change vendors")
         vid = record_id(vendor, "crm", "vendor", "vendor")
         with ctx.writer("crm") as con:
             _live(con, _VENDOR_ROW, vid, f"vendor {vendor}")
+            _unchanged(con, VENDOR_FULL, vid, f"vendor {vendor}", expected_version)
             con.execute(
                 _UPDATE_VENDOR,
                 {
@@ -451,14 +482,17 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(update_vendor, "crm.update_vendor", "Change a vendor", IDEMPOTENT_WRITE)
 
-    def delete_vendor(vendor: HandleText) -> Written:
+    def delete_vendor(vendor: HandleText, expected_version: Version | None = None) -> Written:
         """Delete a vendor (handle crm:vendor:<id>): it is marked deleted (status -1) and hidden; nothing is
-        erased. Its contacts stay linked to it."""
+        erased. Its contacts stay linked to it.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, VENDOR, "Delete", "delete vendors")
         vid = record_id(vendor, "crm", "vendor", "vendor")
         with ctx.writer("crm") as con:
             _live(con, _VENDOR_ROW, vid, f"vendor {vendor}")
+            _unchanged(con, VENDOR_FULL, vid, f"vendor {vendor}", expected_version)
             con.execute(_DELETE_VENDOR, (now(), vid))
             return Written(record=_company(_one(con, _VENDOR_OUT, (vid,)) or {"id": vid}, "vendor"))
 
@@ -521,15 +555,19 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         webpage: Web | None = None,
         location: Name64 | None = None,
         status: Status | None = None,
+        expected_version: Version | None = None,
     ) -> Written:
         """Change a contact (handle crm:contact:<id>): name, title, company, description, email, mobile or
         business phone, business address, web page, location or status (1000 Active, 5000 Inactive).
-        Fields you leave out are unchanged; an empty string clears a text field."""
+        Fields you leave out are unchanged; an empty string clears a text field.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         cid = record_id(contact, "crm", "contact", "contact")
         with ctx.writer("crm") as con:
             _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             con.execute(
                 _UPDATE_CONTACT,
                 {
@@ -543,14 +581,17 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(update_contact, "crm.update_contact", "Change a contact", IDEMPOTENT_WRITE)
 
-    def delete_contact(contact: HandleText) -> Written:
+    def delete_contact(contact: HandleText, expected_version: Version | None = None) -> Written:
         """Delete a contact (handle crm:contact:<id>): it is marked deleted (status -1) and hidden; nothing
-        is erased. It stops being any account's or vendor's primary contact."""
+        is erased. It stops being any account's or vendor's primary contact.
+        Pass the `version` you read as `expected_version`: if the record changed since, nothing is
+        written and the error `stale` returns its current values."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Delete", "delete contacts")
         cid = record_id(contact, "crm", "contact", "contact")
         with ctx.writer("crm") as con:
             _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             con.execute(_DELETE_CONTACT, (cid,))
             con.execute(_CLEAR_PRIMARY_ACCOUNTS, (now(), cid))
             con.execute(_CLEAR_PRIMARY_VENDORS, (now(), cid))
@@ -560,10 +601,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     # ------------------------------------------------ links
 
-    def link_contact_account(contact: HandleText, account: HandleText, primary: bool = False) -> Written:
+    def link_contact_account(
+        contact: HandleText,
+        account: HandleText,
+        primary: bool = False,
+        expected_version: Version | None = None,
+    ) -> Written:
         """Link a contact (crm:contact:<id>) with a customer account (crm:account:<id>). With primary=true
         it also becomes the account's primary contact. A contact belongs to one account or one vendor:
-        unlink it from a vendor first."""
+        unlink it from a vendor first. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         if primary:
@@ -572,6 +619,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         aid = record_id(account, "crm", "account", "account")
         with ctx.writer("crm") as con:
             row = _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             _live(con, _ACCOUNT_ROW, aid, f"account {account}")
             if _as_int(row["vendor_id"]) > 0:
                 raise ValidationError("the contact is linked to a vendor; unlink it first", field="contact")
@@ -585,14 +633,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(link_contact_account, "crm.link_contact_account", "Link a contact with a customer", IDEMPOTENT_WRITE)
 
-    def unlink_contact_account(contact: HandleText) -> Written:
+    def unlink_contact_account(contact: HandleText, expected_version: Version | None = None) -> Written:
         """Unlink a contact (crm:contact:<id>) from its customer account; it also stops being that
-        account's primary contact."""
+        account's primary contact. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         cid = record_id(contact, "crm", "contact", "contact")
         with ctx.writer("crm") as con:
             row = _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             if old := _as_int(row["account_id"]):
                 con.execute(_UNSET_PRIMARY_ACCOUNT, (now(), old, cid))
             con.execute(_SET_CONTACT_ACCOUNT, (0, cid))
@@ -605,10 +655,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         IDEMPOTENT_WRITE,
     )
 
-    def link_contact_vendor(contact: HandleText, vendor: HandleText, primary: bool = False) -> Written:
+    def link_contact_vendor(
+        contact: HandleText,
+        vendor: HandleText,
+        primary: bool = False,
+        expected_version: Version | None = None,
+    ) -> Written:
         """Link a contact (crm:contact:<id>) with a vendor (crm:vendor:<id>). With primary=true it also
         becomes the vendor's primary contact. A contact belongs to one account or one vendor: unlink it
-        from an account first."""
+        from an account first. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         if primary:
@@ -617,6 +673,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         vid = record_id(vendor, "crm", "vendor", "vendor")
         with ctx.writer("crm") as con:
             row = _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             _live(con, _VENDOR_ROW, vid, f"vendor {vendor}")
             if _as_int(row["account_id"]) > 0:
                 raise ValidationError("the contact is linked to an account; unlink it first", field="contact")
@@ -630,14 +687,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(link_contact_vendor, "crm.link_contact_vendor", "Link a contact with a vendor", IDEMPOTENT_WRITE)
 
-    def unlink_contact_vendor(contact: HandleText) -> Written:
+    def unlink_contact_vendor(contact: HandleText, expected_version: Version | None = None) -> Written:
         """Unlink a contact (crm:contact:<id>) from its vendor; it also stops being that vendor's primary
-        contact."""
+        contact. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, CONTACT, "Edit", "change contacts")
         cid = record_id(contact, "crm", "contact", "contact")
         with ctx.writer("crm") as con:
             row = _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             if old := _as_int(row["vendor_id"]):
                 con.execute(_UNSET_PRIMARY_VENDOR, (now(), old, cid))
             con.execute(_SET_CONTACT_VENDOR, (0, cid))
@@ -647,9 +706,15 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         unlink_contact_vendor, "crm.unlink_contact_vendor", "Unlink a contact from a vendor", IDEMPOTENT_WRITE
     )
 
-    def link_contact_project(contact: HandleText, project: HandleText, role: Role | None = None) -> Written:
+    def link_contact_project(
+        contact: HandleText,
+        project: HandleText,
+        role: Role | None = None,
+        expected_version: Version | None = None,
+    ) -> Written:
         """Link a contact (crm:contact:<id>) with a project (pm:project:<id>), with an optional role such
-        as "sponsor". Linking an already linked pair only changes the role."""
+        as "sponsor". Linking an already linked pair only changes the role. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, PROJECT_CONTACT, "Add", "link contacts with projects")
         ctx.require_record(caller, PROJECT, f"project {project}")
@@ -659,6 +724,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             raise NotFound(f"project {project} not found")
         with ctx.writer("crm") as con:
             _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             if con.execute(_LINK_ROW, (pid, cid)).fetchone() is None:
                 con.execute(_LINK_INSERT, (pid, cid, role))
             elif role is not None:
@@ -667,15 +733,19 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(link_contact_project, "crm.link_contact_project", "Link a contact with a project", IDEMPOTENT_WRITE)
 
-    def unlink_contact_project(contact: HandleText, project: HandleText) -> Written:
+    def unlink_contact_project(
+        contact: HandleText, project: HandleText, expected_version: Version | None = None
+    ) -> Written:
         """Unlink a contact (crm:contact:<id>) from a project (pm:project:<id>). The link is removed; the
-        contact and the project are not changed."""
+        contact and the project are not changed. `expected_version`: the contact's
+        `version`; if the contact changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, PROJECT_CONTACT, "Delete", "unlink contacts from projects")
         cid = record_id(contact, "crm", "contact", "contact")
         pid = record_id(project, "pm", "project", "project")
         with ctx.writer("crm") as con:
             _live(con, _CONTACT_ROW, cid, f"contact {contact}")
+            _unchanged(con, CONTACT_FULL, cid, f"contact {contact}", expected_version)
             if con.execute(_LINK_DELETE, (pid, cid)).rowcount == 0:
                 raise NotFound(f"contact {contact} is not linked with project {project}")
             return Written(record=_contact_out(con, cid))

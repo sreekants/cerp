@@ -28,6 +28,7 @@ from cerp.data.datasources import DatasourceError, DatasourceLocator
 from cerp.data.domains import DomainDirectory, DomainUnavailable
 from cerp.data.doorbell import Doorbell
 from cerp.data.exposure import Exposure, load_exposure
+from cerp.data.idempotency import IdempotencyStore
 from cerp.data.registry import Registry, load_registry
 from cerp.data.sqlite import Databases, DbOptions
 from cerp.data.stores import STORES, MigrationError, migrate_all
@@ -328,7 +329,10 @@ def _packs(mcp: MCPServer, rt: Runtime, clock: Callable[[], dt.datetime] | None)
         domains=rt.domains,
         packs=s.tools.packs,
         db_options=_db_options(s),
+        active_projects_only=s.tools.active_projects_only,
     )
+    if s.data.state_dir is not None:  # migrated by _data before any tool runs
+        rt.tool_context.idempotency = IdempotencyStore(s.data.state_dir / "cerp_state.s3db")
     _notify(rt)
     try:
         names = register_packs(mcp, rt.tool_context, s.tools.packs, rt.killswitch, rt.scopes)
@@ -348,6 +352,11 @@ def build_runtime(
     """Build the server. ``store`` supplies live, reloadable settings (kill switches); default: fixed."""
     settings = settings or (store.current if store else Settings())
     store = store or ConfigStore(settings)
+    if clock is None and settings.server.fixed_clock is not None:  # eval runs on fixtures (CERP001-003 N13)
+        fixed = settings.server.fixed_clock.replace(tzinfo=None)
+        log.warning("the clock is fixed at %s (server.fixed_clock)", fixed.isoformat())
+        clock = lambda: fixed  # noqa: E731
+
     killswitch = KillSwitch(lambda: store.current.kill_switches)
     env = os.environ if environ is None else environ
     _check_protocol_versions(settings)

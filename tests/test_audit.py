@@ -109,3 +109,55 @@ def test_audit_file_gets_records_and_main_log_does_not(tmp_path: Path) -> None:
     finally:
         configure_audit(None)
     assert json.loads(f.read_text(encoding="utf-8").strip()) == {"tool": "x"}
+
+
+# ---------------------------------------------------------------- CERP001-003 G13: the chatbot's trace id
+
+CHAT_TRACE = "0af7651916cd43dd8448eb211c80319c"
+
+
+CASES = [  # _meta, headers, the trace id and persona recorded
+    ({"trace_id": CHAT_TRACE, "persona": "sales"}, {}, CHAT_TRACE, "sales"),
+    ({"persona": -1001}, {"X-Trace-Id": CHAT_TRACE.upper()}, CHAT_TRACE, "-1001"),
+    ({"trace_id": "0" * 32}, {}, None, None),  # all zeros is no trace
+    ({"trace_id": "not-hex", "persona": "x' OR 1=1"}, {}, None, None),  # malformed: not recorded
+    ({"trace_id": CHAT_TRACE}, {"traceparent": TRACEPARENT}, TRACE, None),  # traceparent wins
+]
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_chat_trace_and_persona(
+    registry_file: Path,
+    write_yaml: Callable[[str, Any], Path],
+    dbroot: Path,
+    caplog: pytest.LogCaptureFixture,
+    case: tuple[dict[str, Any], dict[str, str], str | None, str | None],
+) -> None:
+    meta, headers, want_trace, want_persona = case
+    caplog.set_level(logging.INFO, logger="cerp.audit")
+    configure_audit(None)
+    s = _settings(registry_file, write_yaml("e.yaml", TICKET_EXPOSURE), dbroot)
+    s = Settings.model_validate(
+        s.model_dump()
+        | {"auth": {"static_tokens": {"enabled": True, "tokens": [{"token_env": "CERP_T", "user": "admin"}]}}}
+    )
+    app, _, _ = build_app(s, {"CERP_T": TOKEN})
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "im.describe_ticket", "arguments": {}, "_meta": {**_meta(), **meta}},
+    }
+    hdr = {
+        **ACCEPT,
+        "MCP-Protocol-Version": MODERN,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "im.describe_ticket",
+        "Authorization": f"Bearer {TOKEN}",
+        **headers,
+    }
+    with TestClient(app, base_url="http://127.0.0.1:7411") as c:
+        c.post("/mcp", json=body, headers=hdr)
+    (rec,) = _records(caplog)
+    assert rec["trace_id"] == want_trace
+    assert rec["acting_persona"] == want_persona

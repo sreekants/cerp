@@ -136,6 +136,11 @@ STORES: tuple[StoreSpec, ...] = (
                 created_at TEXT NOT NULL, UNIQUE (owner, module, name)
             );
             """,
+            # CERP001-003 G9: a repeated key must name the same call
+            """
+            ALTER TABLE idempotency_keys ADD COLUMN args_hash TEXT;
+            CREATE INDEX idx_idempotency_created ON idempotency_keys (created_at);
+            """,
         ),
     ),
 )

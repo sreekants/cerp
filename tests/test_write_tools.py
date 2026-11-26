@@ -24,7 +24,7 @@ from tests.test_readonly_tools import ALL_PACKS, call, error_code, mvp_registry,
 
 __all__ = ["mvp_registry", "server", "tenant"]  # fixtures used by name
 
-SCHEMA = "tool_error"  # rejected by the input schema before the tool runs (MPC001-065)
+SCHEMA = "validation"  # rejected by the input schema before the tool runs (MPC001-065, CERP001-003 G11)
 WRITE_PACKS = [*ALL_PACKS, "pm_write", "personal_write"]
 WRITE_TOOLS = {
     "pm.create_todo_list", "pm.update_todo_list", "pm.delete_todo_list", "pm.create_task", "pm.update_task",
@@ -128,10 +128,10 @@ def test_update_comment_and_check_off(writer: Callable[..., MCPServer], tenant: 
         "2026-11-06 00:00:00",  # untouched
     )
     assert ok(mcp, "pm.set_task_comment", {"task": task, "comment": "needs Safari"})["task"]["comments"] == (
-        "needs Safari"
+        {"untrusted": True, "text": "needs Safari"}
     )
     assert ok(mcp, "pm.set_task_comment", {"task": task, "comment": "Safari done"})["task"]["comments"] == (
-        "Safari done"
+        {"untrusted": True, "text": "Safari done"}
     )
     assert error_code(mcp, "pm.set_task_comment", {"task": task, "comment": "x" * 129}) == SCHEMA
     assert 3 in _my_task_ids(mcp)
@@ -197,7 +197,7 @@ def test_create_update_delete_list(writer: Callable[..., MCPServer], tenant: Pat
 
     lst = project["handle"]
     out = ok(mcp, "pm.update_todo_list", {"todo_list": lst, "description": "Release testing", "priority": 9})
-    assert out["todo_list"]["description"] == "Release testing"
+    assert out["todo_list"]["description"] == {"untrusted": True, "text": "Release testing"}  # G12
     assert out["todo_list"]["priority_label"] == "Critical"
     assert out["todo_list"]["title"] == "QA"
     assert ok(mcp, "pm.update_todo_list", {"todo_list": lst, "title": "QA round 1"})["todo_list"][
@@ -287,3 +287,98 @@ def test_reminders_are_owner_only(writer: Callable[..., MCPServer], tenant: Path
         writer("bob"), "personal.set_reminder_status", {"reminder": "personal:waiting:2", "status": 70000}
     )
     assert not is_error
+
+
+# ---------------------------------------------------------------- expected_version (CERP001-003 N8, G8)
+
+
+def _db(dbroot: Path, db: str, statement: str) -> None:
+    con = sqlite3.connect(dbroot / f"{db}.s3db")
+    con.execute(statement)
+    con.commit()
+    con.close()
+
+
+def _my_task(mcp: MCPServer, task_id: int) -> dict[str, Any]:
+    tasks = ok(mcp, "pm.my_tasks")
+    return next(
+        t
+        for k in ("overdue", "today", "this_week", "later", "no_date")
+        for t in tasks[k]
+        if t["id"] == task_id
+    )
+
+
+def test_task_version(writer: Callable[..., MCPServer], tenant: Path) -> None:
+    mcp = writer()
+    seen = _my_task(mcp, 3)["version"]
+    board = ok(mcp, "pm.board", {"project": "pm:project:1"})
+    assert {t["version"] for c in board["columns"] for t in c["tasks"] if t["id"] == 3} == {
+        seen
+    }  # same in every read
+    changed = ok(mcp, "pm.update_task", {"task": "pm:todo_list_item:3", "due_date": "2026-11-07",
+                                         "expected_version": seen})["task"]  # fmt: skip
+    assert changed["version"] == _my_task(mcp, 3)["version"] != seen  # the write's answer is the new version
+    for tool, args in (
+        ("pm.update_task", {"description": "x"}),
+        ("pm.check_task", {}),
+        ("pm.set_task_comment", {"comment": "x"}),
+    ):
+        is_error, content = call(mcp, tool, {"task": "pm:todo_list_item:3", **args, "expected_version": seen})
+        assert is_error
+        assert content["error"]["code"] == "stale"
+        assert content["error"]["current"]["due_date"] == "2026-11-07"
+    assert (
+        row(tenant, "pm", "SELECT status, comments FROM todo_list_items WHERE id = 3", ())["status"] == 10000
+    )
+    _db(tenant, "pm", "UPDATE todo_list_items SET assigned_to = 3 WHERE id = 3")  # someone reassigns it
+    now = changed["version"]
+    assert (
+        error_code(mcp, "pm.check_task", {"task": "pm:todo_list_item:3", "expected_version": now}) == "stale"
+    )
+    ok(
+        mcp, "pm.set_task_comment", {"task": "pm:todo_list_item:3", "comment": "fine"}
+    )  # no version: as before
+    ok(mcp, "pm.check_task", {"task": "pm:todo_list_item:3"})
+
+
+def test_list_version(writer: Callable[..., MCPServer], tenant: Path) -> None:
+    mcp = writer()
+    lists = ok(mcp, "pm.timeline", {"project": "pm:project:1"})["task_lists"]
+    seen = next(x for x in lists if x["id"] == 1)["version"]
+    after = ok(
+        mcp, "pm.update_todo_list", {"todo_list": "pm:todo_list:1", "priority": 9, "expected_version": seen}
+    )
+    assert (
+        error_code(mcp, "pm.delete_todo_list", {"todo_list": "pm:todo_list:1", "expected_version": seen})
+        == "stale"
+    )
+    ok(
+        mcp,
+        "pm.delete_todo_list",
+        {"todo_list": "pm:todo_list:1", "expected_version": after["todo_list"]["version"]},
+    )
+
+
+def test_reminder_version(writer: Callable[..., MCPServer], tenant: Path) -> None:
+    mcp = writer()
+    day = ok(mcp, "personal.weekly_review", {"stale_days": 1})
+    seen = next(w for w in day["stale_waiting_fors"] if w["id"] == 1)["version"]
+    renamed = ok(mcp, "personal.rename_reminder", {"reminder": "personal:waiting:1", "title": "Contract",
+                                                   "expected_version": seen})["reminder"]  # fmt: skip
+    review = ok(mcp, "personal.weekly_review", {"stale_days": 1})
+    assert next(w for w in review["stale_waiting_fors"] if w["id"] == 1)["version"] == renamed["version"]
+    for tool, args in (("personal.set_reminder_status", {"status": 70000}), ("personal.delete_reminder", {})):
+        assert (
+            error_code(mcp, tool, {"reminder": "personal:waiting:1", **args, "expected_version": seen})
+            == "stale"
+        )
+    ok(
+        mcp,
+        "personal.delete_reminder",
+        {"reminder": "personal:waiting:1", "expected_version": renamed["version"]},
+    )
+    # bob's reminder is not found for alice, with or without a version
+    assert error_code(
+        mcp, "personal.delete_reminder", {"reminder": "personal:waiting:2", "expected_version": seen}
+    ) == ("not_found")

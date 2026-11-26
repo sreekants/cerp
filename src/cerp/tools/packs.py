@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Iterable
-from typing import Final
+from typing import Any, Final
 
 from mcp.server.mcpserver import MCPServer
 
@@ -23,14 +23,16 @@ from cerp.data.tenants import TenantDatabases
 from cerp.protocol.cursors import CursorSigner
 from cerp.protocol.killswitch import KillSwitch
 from cerp.protocol.scopes import ScopePolicy
-from cerp.tools import crm, crm_write, dms, dms_write, personal, personal_write, pm, pm_write
+from cerp.tools import crm, crm_write, dms, dms_write, im, personal, personal_write, pm, pm_write
 from cerp.tools.context import Guard, Reads, Registrar, ToolContext, check_reads
+from cerp.tools.idempotent import idempotent
 
 PackRegister = Callable[[Registrar, ToolContext], None]
 PACKS: Final[dict[str, tuple[PackRegister, Reads, tuple[Guard, ...]]]] = {
     "pm": (pm.register, pm.READS, pm.GUARDS),
     "crm": (crm.register, crm.READS, crm.GUARDS),
     "dms": (dms.register, dms.READS, dms.GUARDS),  # MPC001-287
+    "im": (im.register, im.READS, im.GUARDS),  # CERP001-003 N4
     "personal": (
         personal.register,
         personal.READS,
@@ -61,6 +63,7 @@ def build_context(
     domains: DomainDirectory | None = None,
     packs: Iterable[str] = (),
     db_options: DbOptions | None = None,
+    active_projects_only: bool = False,
 ) -> ToolContext:
     """The tool context. With ``domains`` (OSESSION enabled, MPC001-286), callers from a webos domain use that
     domain's databases; each domain's set is checked once against the enabled packs' tables and columns."""
@@ -89,6 +92,7 @@ def build_context(
         cursors=CursorSigner(ttl=cursor_ttl),
         clock=clock or dt.datetime.now,
         tenants=tenants,
+        active_projects_only=active_projects_only,
     )
 
 
@@ -110,7 +114,14 @@ def register_packs(
     errors = check_packs(ctx, wanted)
     if errors:
         raise PackError(errors)
-    reg = Registrar(mcp, killswitch, scopes)
+    store = ctx.idempotency
+    writes = None
+    if store is not None:
+
+        def writes(fn: Callable[..., Any], name: str) -> Callable[..., Any]:
+            return idempotent(fn, name, store, lambda: ctx.caller().principal)
+
+    reg = Registrar(mcp, killswitch, scopes, writes=writes)
     for name in wanted:
         PACKS[name][0](reg, ctx)
     return reg.names

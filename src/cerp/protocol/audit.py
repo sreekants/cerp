@@ -16,6 +16,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import asdict, dataclass, field
@@ -62,6 +63,7 @@ class AuditRecord:
     outcome: str
     handles: list[str] = field(default_factory=list)
     latency_ms: float = 0.0
+    acting_persona: str | None = None  # the persona the client says it acts as (_meta.persona, G13)
 
 
 AuditSink = Callable[[AuditRecord], None]
@@ -94,6 +96,19 @@ def client_info(params: Mapping[str, Any] | None, session: Any) -> tuple[str | N
     if info is not None:
         return getattr(info, "name", None), getattr(info, "version", None)
     return None, None
+
+
+_PERSONA = re.compile(r"^-?[A-Za-z0-9_.-]{1,64}$")
+
+
+def acting_persona(params: Mapping[str, Any] | None) -> str | None:
+    """``_meta.persona`` (a slug or a persona's user id), if well formed. It is recorded, never trusted for
+    rights: rights are the user's (CERP001-003 G3)."""
+    meta = params.get("_meta") if params else None
+    value = meta.get("persona") if isinstance(meta, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    return value if isinstance(value, str) and _PERSONA.match(value) else None
 
 
 def handles_in(result: Any) -> list[str]:
@@ -133,4 +148,5 @@ def build_record(
         outcome=outcome,
         handles=handles_in(result),
         latency_ms=round(latency_ms, 1),
+        acting_persona=acting_persona(params),
     )

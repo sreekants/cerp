@@ -15,6 +15,7 @@ variable that holds it (``token_env``), not written here.
 
 from __future__ import annotations
 
+import datetime as dt
 import ipaddress
 import os
 import threading
@@ -57,6 +58,9 @@ class ServerSection(_Section):
     discovery_requires_auth: bool = True
     # MPC001-115: poll the config and exposure files and reload on change (0 = off; SIGHUP still works).
     reload_poll_seconds: float = Field(default=5.0, ge=0)
+    # CERP001-003 N13: a fixed "now" for eval runs on fixture tenants, whose dates are relative to one day.
+    # Loopback only, like static tokens; never set it for real data.
+    fixed_clock: dt.datetime | None = None
 
 
 class HttpSection(_Section):
@@ -238,7 +242,9 @@ class LimitsSection(_Section):
     anonymous_burst: int = Field(default=5, ge=1)
 
 
-ToolPack = Literal["pm", "crm", "dms", "personal", "pm_write", "personal_write", "crm_write", "dms_write"]
+ToolPack = Literal[
+    "pm", "crm", "dms", "im", "personal", "pm_write", "personal_write", "crm_write", "dms_write"
+]
 
 
 class ToolsSection(_Section):
@@ -246,6 +252,10 @@ class ToolsSection(_Section):
     # They need a registry and the security database.
     packs: list[ToolPack] = Field(default_factory=list)
     cursor_ttl_seconds: int = Field(default=900, ge=60, le=86400)  # MPC001-023
+    # CERP001-003 N5: pm reads leave out projects that are not active (stage 600000 Deferred and above)
+    # unless a call asks with active_only=false. On for the Portal chat's client (journal 16); off keeps the
+    # old behaviour.
+    active_projects_only: bool = False
 
 
 class NotifySection(_Section):
@@ -299,6 +309,8 @@ class Settings(_Section):
             raise ValueError(
                 f"auth.static_tokens.enabled requires a loopback bind; http.host is {self.http.host!r}"
             )
+        if self.server.fixed_clock is not None and not self.http.is_loopback:
+            raise ValueError(f"server.fixed_clock requires a loopback bind; http.host is {self.http.host!r}")
         return self
 
 

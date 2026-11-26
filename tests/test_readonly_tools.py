@@ -107,6 +107,7 @@ def _ids(rows: list[dict[str, Any]]) -> list[int]:
 EXPECTED = {
     "pm.search_projects", "pm.get_project", "pm.my_tasks", "pm.workload", "pm.board", "pm.timeline",
     "crm.search_accounts", "crm.get_account", "crm.find_contact", "crm.find_account", "crm.pipeline",
+    "crm.get_contact", "crm.find_vendor", "crm.get_vendor",
     "crm.forecast", "crm.list_sales_teams", "crm.timeline", "personal.my_day", "personal.weekly_review",
 }  # fmt: skip
 
@@ -351,6 +352,221 @@ def test_find_contact_and_account(server: Callable[..., MCPServer]) -> None:
     assert acct[0]["record"]["id"] == 1001
     assert set(acct[0]["reasons"]) == {"same name", "same website domain"}
     assert error_code(mcp, "crm.find_contact", {}) == "validation"
+
+
+@pytest.fixture
+def people(tenant: Path) -> Path:
+    """More contacts for name search (CERP001-002, CERP001-003 N1)."""
+    con = sqlite3.connect(tenant / "crm.s3db")
+    con.executemany(
+        "INSERT INTO contacts (id, first_name, last_name, email, status) VALUES (?, ?, ?, ?, ?)",
+        [
+            (1, "Eduardo", "Martins", "eduardo@example.test", 1000),
+            (2, "Jane", "Okafor", "jane@example.test", 1000),
+            (3, "Jane", "Okafor-Lee", "jol@example.test", 1000),
+            (4, "Åsa", "Ødegård", None, 1000),
+            (5, "Eduardo", "Gone", None, -1),
+            (6, "Mary Ann", "O'Brien", None, 5000),
+            (7, "Cher", None, None, 1000),
+        ],
+    )
+    con.commit()
+    con.close()
+    return tenant
+
+
+@pytest.mark.parametrize(
+    ("args", "ids"),
+    [
+        ({"name": "Eduardo"}, [1]),  # the deleted Eduardo is left out
+        ({"name": "Martins"}, [1]),
+        ({"name": "edu mart"}, [1]),
+        ({"name": "Martins Eduardo"}, [1]),
+        ({"name": "  EDUARDO,  martins. "}, [1]),
+        ({"first_name": "Eduardo"}, [1]),
+        ({"last_name": "Mart"}, [1]),
+        ({"first_name": "edu", "last_name": "martins"}, [1]),
+        ({"first_name": "Martins"}, []),  # a first name is not looked for among last names
+        ({"last_name": "Eduardo"}, []),
+        ({"name": "duardo"}, []),  # the start of a word, not its middle
+        ({"name": "Edu Edu"}, []),  # two words need two words
+        ({"name": "Eduardo Okafor"}, []),
+        ({"name": "asa odegard"}, [4]),
+        ({"name": "ÅSA"}, [4]),
+        ({"name": "Jane"}, [2, 3]),
+        ({"name": "Jane Okafor"}, [2, 3]),
+        ({"name": "Lee"}, [3]),
+        ({"last_name": "okafor"}, [2, 3]),
+        ({"name": "obrien"}, []),  # O'Brien is two words, as webos's own name search has it
+        ({"name": "o'brien"}, [6]),
+        ({"name": "ann mary"}, [6]),  # inactive people are found, with their status
+        ({"name": "cher"}, [7]),
+        ({"name": "%"}, None),
+        ({"name": "_"}, []),
+        ({"name": "a b c d e f g h i"}, None),
+        ({"name": "x' OR 1=1 --"}, []),
+        ({}, None),
+        ({"name": ""}, None),
+    ],
+)
+def test_find_contact_by_name(
+    server: Callable[..., MCPServer], people: Path, args: dict[str, Any], ids: list[int] | None
+) -> None:
+    if ids is None:
+        assert error_code(server(), "crm.find_contact", args) == "validation"
+        return
+    found = ok(server(), "crm.find_contact", args)
+    assert [c["record"]["id"] for c in found["candidates"]] == ids
+    assert found["total"] == len(ids)
+
+
+def test_find_contact_ranks_and_reports_ambiguity(server: Callable[..., MCPServer], people: Path) -> None:
+    mcp = server()
+    assert ok(mcp, "crm.find_contact", {"name": "Jane"})["ambiguous"] is True
+    exact = ok(mcp, "crm.find_contact", {"name": "Jane Okafor"})
+    assert exact["ambiguous"] is False  # the exact name comes first
+    assert exact["candidates"][0]["reasons"] == ["same name"]
+    assert ok(mcp, "crm.find_contact", {"first_name": "Jane", "last_name": "Okafor"})["ambiguous"] is False
+    assert ok(mcp, "crm.find_contact", {"name": "Eduardo"})["ambiguous"] is False
+    assert ok(mcp, "crm.find_contact", {"name": "nobody"}) == {
+        "candidates": [],
+        "total": 0,
+        "ambiguous": False,
+    }
+    both = ok(mcp, "crm.find_contact", {"name": "Jane", "email": "jol@example.test"})
+    assert both["candidates"][0]["record"]["id"] == 3
+    assert both["candidates"][0]["score"] == 1.0
+    assert both["ambiguous"] is False
+    record = ok(mcp, "crm.find_contact", {"name": "Eduardo"})["candidates"][0]["record"]
+    assert record["email"] == "eduardo@example.test"
+    assert record["handle"] == "crm:contact:1"
+
+
+def test_find_contact_needs_the_right(server: Callable[..., MCPServer], people: Path) -> None:
+    assert error_code(server("bob"), "crm.find_contact", {"name": "Eduardo"}) == "not_permitted"
+
+
+@pytest.fixture
+def suppliers(people: Path) -> Path:
+    """Vendors with contacts and a project link (CERP001-003 N2, N3)."""
+    con = sqlite3.connect(people / "crm.s3db")
+    con.executemany(
+        "INSERT INTO vendors (id, name, description, phone, contact_id, status) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (
+                1002,
+                "Fieldline Instruments AS",
+                "Field instruments: loggers and probes",
+                "+47 400 00 001",
+                8,
+                1000,
+            ),
+            (1003, "Fieldline Cables", "Cables", None, 0, 5000),
+            (1004, "Gone Vendor", "Field instruments", None, 0, -1),
+            (1005, "Økern Papir", "Printer paper", None, 0, 1000),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO contacts (id, first_name, last_name, email, business_phone, vendor_id, account_id,"
+        " status, description, home_phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (8, "Fieldline", "Orders", "orders@fieldline.test", "+47 400 00 001", 1002, 0, 1000, None, None),
+            (9, "Old", "Rep", "old@fieldline.test", None, 1002, 0, -1, None, None),
+            (10, "Pia", "Prosjekt", "pia@acme.test", None, 0, 1001, 5000, "Met at the fair", "555-HOME"),
+        ],
+    )
+    con.execute("INSERT INTO project_contacts (project_id, contact_id, role) VALUES (1, 10, 'Sponsor')")
+    con.commit()
+    con.close()
+    return people
+
+
+def test_get_contact(server: Callable[..., MCPServer], suppliers: Path, tenant: Path) -> None:
+    mcp = server()
+    got = ok(mcp, "crm.get_contact", {"contact": "crm:contact:10"})
+    c = got["contact"]
+    assert (c["first_name"], c["status_label"], c["description"]["text"]) == (
+        "Pia",
+        "Inactive",
+        "Met at the fair",
+    )
+    assert c["account"] == "crm:account:1001"
+    assert c["vendor"] is None
+    assert got["account"]["name"] == "Acme AS"
+    assert got["projects"] == [
+        {"id": 1, "name": "Website rebuild", "stage": 200000, "handle": "pm:project:1", "role": "Sponsor",
+         "stage_label": "In Progress"}
+    ]  # fmt: skip
+    assert "555-HOME" not in str(got)
+    assert "home_phone" not in c
+    assert ok(mcp, "crm.get_contact", {"contact": "crm:contact:10"})["contact"]["version"] == c["version"]
+    con = sqlite3.connect(tenant / "crm.s3db")
+    con.execute("UPDATE contacts SET email = 'new@acme.test' WHERE id = 10")
+    con.commit()
+    con.close()
+    assert ok(mcp, "crm.get_contact", {"contact": "crm:contact:10"})["contact"]["version"] != c["version"]
+    assert (
+        ok(mcp, "crm.get_contact", {"contact": "crm:contact:8"})["vendor"]["name"]
+        == "Fieldline Instruments AS"
+    )
+    assert error_code(mcp, "crm.get_contact", {"contact": "crm:contact:9"}) == "not_found"  # deleted
+    assert error_code(mcp, "crm.get_contact", {"contact": "crm:contact:999"}) == "not_found"
+    assert error_code(mcp, "crm.get_contact", {"contact": "crm:account:10"}) == "validation"
+    assert error_code(server("bob"), "crm.get_contact", {"contact": "crm:contact:10"}) == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("args", "ids"),
+    [
+        ({"name": "Fieldline"}, [1002, 1003]),
+        ({"name": "field instr"}, [1002]),
+        ({"name": "instruments fieldline"}, [1002]),
+        ({"text": "instruments"}, [1002]),  # the deleted vendor is left out
+        ({"text": "loggers"}, [1002]),
+        ({"text": "paper printer"}, [1005]),
+        ({"name": "okern"}, [1005]),
+        ({"name": "Fieldline", "status": 5000}, [1003]),
+        ({"name": "nobody"}, []),
+        ({"name": "%"}, None),
+        ({"status": 1234}, "validation"),  # rejected by the input schema before the tool runs
+        ({"limit": 0}, "validation"),
+    ],
+)
+def test_find_vendor(
+    server: Callable[..., MCPServer], suppliers: Path, args: dict[str, Any], ids: list[int] | str | None
+) -> None:
+    if not isinstance(ids, list):
+        assert error_code(server(), "crm.find_vendor", args) == (ids or "validation")
+        return
+    found = ok(server(), "crm.find_vendor", args)
+    assert [v["id"] for v in found["vendors"]] == ids
+    assert found["total"] == len(ids)
+
+
+def test_find_vendor_ranks_lists_and_limits(server: Callable[..., MCPServer], suppliers: Path) -> None:
+    mcp = server()
+    exact = ok(mcp, "crm.find_vendor", {"name": "fieldline instruments"})  # "AS" is a legal form
+    assert exact["vendors"][0]["score"] == 1.0
+    assert exact["ambiguous"] is False
+    assert ok(mcp, "crm.find_vendor", {"name": "fieldline"})["ambiguous"] is True
+    every = ok(mcp, "crm.find_vendor", {})
+    assert every["total"] == 4  # 1001 from the base tenant and three here
+    assert every["ambiguous"] is False
+    page = ok(mcp, "crm.find_vendor", {"limit": 1})
+    assert len(page["vendors"]) == 1
+    assert page["total"] == 4
+    assert exact["vendors"][0]["primary_contact"] == "crm:contact:8"
+
+
+def test_get_vendor(server: Callable[..., MCPServer], suppliers: Path) -> None:
+    mcp = server()
+    got = ok(mcp, "crm.get_vendor", {"vendor": "crm:vendor:1002"})
+    assert got["vendor"]["name"] == "Fieldline Instruments AS"
+    assert len(got["vendor"]["version"]) == 32
+    assert [c["email"] for c in got["contacts"]] == ["orders@fieldline.test"]  # the deleted rep is left out
+    assert got["primary_contact"]["business_phone"] == "+47 400 00 001"
+    assert error_code(mcp, "crm.get_vendor", {"vendor": "crm:vendor:1004"}) == "not_found"
+    assert error_code(server("bob"), "crm.find_vendor", {"name": "x"}) == "not_permitted"
 
 
 def test_pipeline(server: Callable[..., MCPServer]) -> None:

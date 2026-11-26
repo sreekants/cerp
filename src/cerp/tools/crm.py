@@ -14,6 +14,8 @@ Decisions recorded for the read-only MVP:
   percentages. Amounts carry no currency; every total says so.
 * **Customer 360** leaves out money owed (cfm receivables) and orders (scm): their status codes have no
   decided meaning, so "owed" and "open" cannot be computed truthfully yet (MPC001-253).
+* **Names** are matched in Python, not SQL: SQLite folds only ASCII case and no accents, and "edu" must find
+  "Eduardo" wherever the word stands (CERP001-003 N1). The create-time duplicate check stays exact.
 * **Timeline** has no stage history to draw on (``crm.md``: none is kept); it shows when each
   opportunity was created, its expected close and its current stage.
 """
@@ -22,15 +24,19 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable
-from typing import Any, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, Field
 
+from cerp.data.records import concurrency_token
 from cerp.protocol.args import HandleText, ShortText
 from cerp.protocol.errors import NotFound, ValidationError
 from cerp.tools.context import (
+    DEFAULT_PAGE,
+    MAX_PAGE,
     CursorText,
     Guard,
     Reads,
@@ -65,9 +71,22 @@ ACTIVITY: Final = Guard("sales activities", model_key="objects/sales/activity")
 REMINDER: Final = Guard("opportunity follow-ups", model_key="objects/sales/opportunity_reminder")
 INSTALLED: Final = Guard("installed base", model_key="objects/inventories/inventory_item")
 TICKET: Final = Guard("tickets", model_key="objects/support/ticket")
+VENDOR: Final = Guard("vendors", model_key="objects/inventories/vendor")
 QUOTE: Final = Guard("quotes", privilege="Opportunity")
 TEAM: Final = Guard("sales teams", privilege="Opportunity")
-GUARDS: Final = (ACCOUNT, CONTACT, OPPORTUNITY, ACTIVITY, REMINDER, INSTALLED, TICKET, QUOTE, TEAM, PROJECT)
+GUARDS: Final = (
+    ACCOUNT,
+    CONTACT,
+    OPPORTUNITY,
+    ACTIVITY,
+    REMINDER,
+    INSTALLED,
+    TICKET,
+    QUOTE,
+    TEAM,
+    PROJECT,
+    VENDOR,
+)
 
 READS: Final[Reads] = {
     ("crm", "accounts"): (
@@ -101,7 +120,28 @@ READS: Final[Reads] = {
         "account_id",
         "vendor_id",
         "status",
+        "description",
+        "webpage",
+        "location",
     ),
+    ("crm", "vendors"): (
+        "id",
+        "name",
+        "description",
+        "owner",
+        "type",
+        "status",
+        "rating",
+        "phone",
+        "website",
+        "address",
+        "code",
+        "contact_id",
+        "comments",
+        "creation_date",
+        "modification_date",
+    ),
+    ("crm", "project_contacts"): ("project_id", "contact_id", "role"),
     ("crm", "opportunities"): (
         "id",
         "title",
@@ -191,7 +231,8 @@ ORDER BY CASE WHEN :sort = 'name' THEN name END COLLATE NOCASE,
          CASE WHEN :sort = 'modified' THEN modification_date END DESC, id
 LIMIT :limit OFFSET :offset
 """
-_ACCOUNT = """
+# One account as get_account shows it; its version is the hash of this row (CERP001-003 G8).
+ACCOUNT_FULL: Final = """
 SELECT id, name, description, owner, type, status, rating, phone, website, address, code, contact_id,
        sales_team_id, creation_date, modification_date
 FROM accounts WHERE id = ? AND IFNULL(status, 0) <> -1
@@ -241,6 +282,36 @@ WHERE IFNULL(status, 0) <> -1 AND (
   OR (:tail IS NOT NULL AND replace(replace(replace(replace(replace(IFNULL(business_phone, ''), ' ', ''),
         '-', ''), '(', ''), ')', ''), '.', '') LIKE :tail))
 LIMIT 500
+"""
+_CONTACT_NAMES = """
+SELECT id, first_name, last_name, company, email, mobile, business_phone, account_id, status
+FROM contacts WHERE IFNULL(status, 0) <> -1 ORDER BY id LIMIT 50000
+"""
+# One contact as get_contact shows it. Its version is the hash of this row (MPC001-163), so a write that
+# names the version compares the same columns (CERP001-003 G8). Personal fields are never read (MPC001-255).
+CONTACT_FULL: Final = """
+SELECT id, first_name, last_name, title, company, description, email, mobile, business_phone,
+       business_address, webpage, location, account_id, vendor_id, status
+FROM contacts WHERE id = ? AND IFNULL(status, 0) <> -1
+"""
+VENDOR_FULL: Final = """
+SELECT id, name, description, owner, type, status, rating, phone, website, address, code, contact_id,
+       comments, creation_date, modification_date
+FROM vendors WHERE id = ? AND IFNULL(status, 0) <> -1
+"""
+_ACCOUNT_NAME = "SELECT id, name, status FROM accounts WHERE id = ? AND IFNULL(status, 0) <> -1"
+_VENDOR_NAME = "SELECT id, name, status FROM vendors WHERE id = ? AND IFNULL(status, 0) <> -1"
+_PROJECTS_OF_CONTACT = """
+SELECT project_id, role FROM project_contacts WHERE contact_id = ? ORDER BY project_id LIMIT 200
+"""
+_PROJECT_NAMES = "SELECT id, name, stage FROM projects WHERE id = ?"
+_VENDOR_CONTACTS = """
+SELECT id, first_name, last_name, title, email, mobile, business_phone, status
+FROM contacts WHERE vendor_id = ? AND IFNULL(status, 0) <> -1 ORDER BY last_name, first_name, id LIMIT ?
+"""
+_VENDOR_NAMES = """
+SELECT id, name, description, phone, website, contact_id, status FROM vendors
+WHERE IFNULL(status, 0) <> -1 AND (:status IS NULL OR status = :status) ORDER BY id LIMIT 50000
 """
 _FIND_ACCOUNT = """
 SELECT id, name, website, phone, owner, status FROM accounts
@@ -329,6 +400,41 @@ class Candidate(BaseModel):
 
 class Candidates(BaseModel):
     candidates: list[Candidate]
+
+
+class ContactCandidates(BaseModel):
+    candidates: list[Candidate] = Field(description="Best first, at most 20")
+    total: int = Field(description="How many people matched, including any not listed")
+    ambiguous: bool = Field(
+        description="True if two or more people match equally well: ask which one is meant, do not pick"
+    )
+
+
+class ContactRecord(BaseModel):
+    contact: dict[str, Any] = Field(
+        description="The contact; `version` changes whenever the stored contact changes"
+    )
+    account: dict[str, Any] | None = Field(default=None, description="The customer the contact belongs to")
+    vendor: dict[str, Any] | None = Field(default=None, description="The vendor the contact belongs to")
+    projects: list[dict[str, Any]] | None = Field(
+        default=None, description="Projects the contact is linked to, with the role; null without the right"
+    )
+
+
+class VendorList(BaseModel):
+    vendors: list[dict[str, Any]] = Field(description="Best first")
+    total: int = Field(description="How many vendors matched, including any not listed")
+    ambiguous: bool = Field(description="True if two or more vendors match a name equally well")
+
+
+class VendorRecord(BaseModel):
+    vendor: dict[str, Any] = Field(
+        description="The vendor; `version` changes whenever the stored vendor changes"
+    )
+    primary_contact: dict[str, Any] | None = None
+    contacts: list[dict[str, Any]] | None = Field(
+        default=None, description="Its contacts with email and phone; null without the right to read contacts"
+    )
 
 
 class Group(BaseModel):
@@ -526,6 +632,129 @@ def contact_candidates(
     return out[:20]
 
 
+_LETTERS: Final = str.maketrans(
+    {"ø": "o", "æ": "ae", "œ": "oe", "ð": "d", "þ": "th", "đ": "d", "ł": "l", "ħ": "h", "ŧ": "t"}
+)
+_MAX_NAME_WORDS: Final = 8
+_SAME, _WORDS, _STARTS = (
+    (0.7, "same name"),
+    (0.5, "the words given are in the name"),
+    (0.3, "the name starts with the words given"),
+)
+
+
+def _fold_words(*parts: str | None) -> list[str]:
+    """The words of a name, without case or accents: ``"José Ødegård-Lee"`` is jose, odegard, lee."""
+    text = " ".join(p or "" for p in parts).casefold()
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return [w for w in _WORD.split(plain.translate(_LETTERS)) if w]
+
+
+def _starts(wanted: list[str], have: list[str]) -> bool:
+    """True if each wanted word starts a different word of ``have``."""
+    if not wanted:
+        return True
+    return any(
+        h.startswith(wanted[0]) and _starts(wanted[1:], have[:i] + have[i + 1 :]) for i, h in enumerate(have)
+    )
+
+
+def _name_fit(
+    row: dict[str, Any], name: list[str], first: list[str], last: list[str]
+) -> tuple[float, str] | None:
+    """How well a contact's name fits: the same, every word in full, or only the start of words."""
+    have_first, have_last = _fold_words(row.get("first_name")), _fold_words(row.get("last_name"))
+    have = have_first + have_last
+    if not (_starts(name, have) and _starts(first, have_first) and _starts(last, have_last)):
+        return None
+    wanted = name or first + last
+    if sorted(wanted) == sorted(have):
+        return _SAME
+    return _WORDS if all(w in have for w in wanted) else _STARTS
+
+
+def contact_search(
+    ctx: ToolContext,
+    *,
+    name: str | None,
+    email: str | None,
+    phone: str | None,
+    first_name: str | None,
+    last_name: str | None,
+) -> ContactCandidates:
+    """People by any part of their name, or by email or phone (CERP001-003 N1, CERP001-002)."""
+    words, first, last = _fold_words(name), _fold_words(first_name), _fold_words(last_name)
+    for given, parts, arg in (
+        (name, words, "name"),
+        (first_name, first, "first_name"),
+        (last_name, last, "last_name"),
+    ):
+        if given and not parts:
+            raise ValidationError("give at least one letter", field=arg)
+        if len(parts) > _MAX_NAME_WORDS:
+            raise ValidationError(f"give at most {_MAX_NAME_WORDS} words", field=arg)
+    found: dict[Any, Candidate] = {}
+    if email or phone:
+        for c in contact_candidates(ctx, email=email, phone=phone, first_name=None, last_name=None):
+            found[c.record["id"]] = c
+    if words or first or last:
+        for r in ctx.rows("crm", _CONTACT_NAMES):
+            fit = _name_fit(r, words, first, last)
+            if fit is None:
+                continue
+            known = found.get(r["id"])
+            if known is None:
+                found[r["id"]] = Candidate(record=_contact(r), score=fit[0], reasons=[fit[1]])
+            else:
+                known.score = _combine([known.score, fit[0]])
+                known.reasons.append(fit[1])
+    ranked = sorted(found.values(), key=lambda c: (-c.score, c.record["id"]))
+    return ContactCandidates(
+        candidates=ranked[:20],
+        total=len(ranked),
+        ambiguous=len(ranked) > 1 and ranked[0].score == ranked[1].score,
+    )
+
+
+def _vendor(row: dict[str, Any]) -> dict[str, Any]:
+    row["handle"] = handle("crm", "vendor", row["id"])
+    if "contact_id" in row:
+        row["primary_contact"] = handle("crm", "contact", row.pop("contact_id"))
+    return with_labels(row, status=ACTIVE, type=BUSINESS_TYPE)
+
+
+def vendor_search(
+    ctx: ToolContext, *, name: str | None, text: str | None, status: int | None, limit: int
+) -> VendorList:
+    """Vendors whose name has words starting with the words of ``name``, and whose name or description
+    contains every word of ``text`` (CERP001-003 N3). Matched in Python, without case or accents."""
+    words, contains = _fold_words(name), _fold_words(text)
+    for given, parts, arg in ((name, words, "name"), (text, contains, "text")):
+        if given and not parts:
+            raise ValidationError("give at least one letter", field=arg)
+        if len(parts) > _MAX_NAME_WORDS:
+            raise ValidationError(f"give at most {_MAX_NAME_WORDS} words", field=arg)
+    found: list[tuple[float, dict[str, Any]]] = []
+    for r in ctx.rows("crm", _VENDOR_NAMES, {"status": status}):
+        have = _fold_words(r.get("name"))
+        if words and not _starts(words, have):
+            continue
+        if contains:
+            body = " ".join(_fold_words(r.get("name"), r.get("description")))
+            if not all(w in body for w in contains):
+                continue
+        score = 1.0 if words and sorted(words) == sorted(_fold_words(_norm_company(r.get("name")))) else 0.5
+        if words and score < 1.0 and all(w in have for w in words):
+            score = 0.7
+        found.append((score, r))
+    found.sort(key=lambda f: (-f[0], f[1]["id"]))
+    return VendorList(
+        vendors=[{**_vendor(dict(r)), "score": s} for s, r in found[:limit]],
+        total=len(found),
+        ambiguous=bool(words) and len(found) > 1 and found[0][0] == found[1][0],
+    )
+
+
 def company_candidates(
     ctx: ToolContext,
     statement: str,
@@ -645,15 +874,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
     def get_account(account: HandleText) -> Customer360:
         """Everything about one customer (handle crm:account:<id>): contacts, open opportunities,
         recent activities, quotes with computed totals, open support tickets, projects and products
-        owned. Sections from modules you cannot read are null."""
+        owned. Sections from modules you cannot read are null. The account's `version` is what a change
+        names as `expected_version`."""
         caller = ctx.caller()
         ctx.require_record(caller, ACCOUNT, f"account {account}")
         aid = record_id(account, "crm", "account", "account")
-        row = ctx.one("crm", _ACCOUNT, (aid,))
+        row = ctx.one("crm", ACCOUNT_FULL, (aid,))
         if row is None:
             raise NotFound(f"account {account} not found")
         out = Customer360(
-            account=_account(dict(row)),
+            account={**_account(dict(row)), "version": concurrency_token(row)},
             notes=[
                 "Money owed (cfm receivables) and orders (scm) are not included: their status codes "
                 "have no decided meaning yet (MPC001-253).",
@@ -700,21 +930,26 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     def find_contact(
         *,
+        name: ShortText | None = None,
         email: ShortText | None = None,
         phone: ShortText | None = None,
         first_name: ShortText | None = None,
         last_name: ShortText | None = None,
-    ) -> Candidates:
-        """Check whether a person is already in the CRM. Returns ranked candidates with a score and the
-        reasons: same email, same phone (compared by digits), same name, or same email domain."""
+    ) -> ContactCandidates:
+        """Find a person in the CRM by any part of their name, or by email or phone. Put whatever you were
+        told in `name`: one word or several, first or last name, in any order. Each word matches the start
+        of a first or last name, ignoring case and accents, so "eduardo", "martins", "edu mart" and "Martins
+        Eduardo" all find Eduardo Martins; it does not match the middle of a word or correct spelling. Use
+        `first_name` or `last_name` only when you know which it is. `phone` is compared by digits, `email`
+        exactly (people at the same domain follow). Returns candidates, best first, with a score and the
+        reasons, and the email and phone of each. No candidates means nobody matched. If `ambiguous` is
+        true, several people match equally: ask which one. Does not search companies (crm.find_account)."""
         caller = ctx.caller()
         ctx.require(caller, CONTACT)
-        if not any((email, phone, last_name)):
-            raise ValidationError("give an email, a phone or a last name", field="email")
-        return Candidates(
-            candidates=contact_candidates(
-                ctx, email=email, phone=phone, first_name=first_name, last_name=last_name
-            )
+        if not any((name, email, phone, first_name, last_name)):
+            raise ValidationError("give a name, an email or a phone", field="name")
+        return contact_search(
+            ctx, name=name, email=email, phone=phone, first_name=first_name, last_name=last_name
         )
 
     reg(find_contact, "crm.find_contact", "Find a contact")
@@ -731,6 +966,90 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         return Candidates(candidates=company_candidates(ctx, _FIND_ACCOUNT, name, website, phone))
 
     reg(find_account, "crm.find_account", "Find an account")
+
+    def get_contact(contact: HandleText) -> ContactRecord:
+        """One person (handle crm:contact:<id>, from crm.find_contact) in full: name, title, company,
+        email, mobile and business phone, business address, web page, location, status, notes
+        (`description`), the customer or vendor they belong to, and the projects they are linked to with
+        their role. Home address and phone are never returned. `version` identifies this state of the
+        record: pass it as `expected_version` to a change so it is refused if someone changed the contact
+        in the meantime. Inactive contacts (status 5000) are returned with their status; deleted ones are
+        not found."""
+        caller = ctx.caller()
+        ctx.require_record(caller, CONTACT, f"contact {contact}")
+        cid = record_id(contact, "crm", "contact", "contact")
+        row = ctx.one("crm", CONTACT_FULL, (cid,))
+        if row is None:
+            raise NotFound(f"contact {contact} not found")
+        version = concurrency_token(row)
+        account_id, vendor_id = row.get("account_id"), row.get("vendor_id")
+        out = ContactRecord(
+            contact={**_contact(dict(row)), "vendor": handle("crm", "vendor", vendor_id), "version": version}
+        )
+        out.contact.pop("vendor_id", None)
+        if out.contact["account"] and ctx.allowed(caller, ACCOUNT):
+            found = ctx.one("crm", _ACCOUNT_NAME, (account_id,))
+            out.account = _account(found) if found else None
+        if out.contact["vendor"] and ctx.allowed(caller, VENDOR):
+            found = ctx.one("crm", _VENDOR_NAME, (vendor_id,))
+            out.vendor = _vendor(found) if found else None
+        if ctx.allowed(caller, PROJECT):
+            out.projects = []
+            for link in ctx.rows("crm", _PROJECTS_OF_CONTACT, (cid,)):
+                project = ctx.one("pm", _PROJECT_NAMES, (link["project_id"],))
+                if project is not None:
+                    out.projects.append(
+                        with_labels(
+                            {
+                                **project,
+                                "handle": handle("pm", "project", project["id"]),
+                                "role": link["role"],
+                            },
+                            stage=PROJECT_STAGE,
+                        )
+                    )
+        return out
+
+    reg(get_contact, "crm.get_contact", "One contact in full")
+
+    def find_vendor(
+        *,
+        name: ShortText | None = None,
+        text: ShortText | None = None,
+        status: Literal[1000, 5000] | None = None,
+        limit: Annotated[int, Field(ge=1, le=MAX_PAGE)] = DEFAULT_PAGE,
+    ) -> VendorList:
+        """Find suppliers (vendors). `name`: words that start words of the vendor's name, in any order,
+        ignoring case and accents ("field instr" finds Fieldline Instruments). `text`: words that must all
+        appear in the name or description, to find who supplies something ("instruments", "printer
+        paper"); a word also matches inside longer words. Give either or both, or neither to list vendors.
+        `status`: 1000 Active, 5000 Inactive; deleted vendors are never returned. Each vendor has its phone,
+        website and `primary_contact`; vendors have no email field, so get the email from crm.get_vendor's
+        contacts. If `ambiguous` is true, several vendors fit the name equally: ask which one."""
+        caller = ctx.caller()
+        ctx.require(caller, VENDOR)
+        return vendor_search(ctx, name=name, text=text, status=status, limit=limit)
+
+    reg(find_vendor, "crm.find_vendor", "Find a vendor")
+
+    def get_vendor(vendor: HandleText) -> VendorRecord:
+        """One supplier (handle crm:vendor:<id>, from crm.find_vendor) in full: name, description, phone,
+        website, address, comments, status, its main contact and its other contacts with their email and
+        phone. `version` identifies this state of the record, for `expected_version` on a change."""
+        caller = ctx.caller()
+        ctx.require_record(caller, VENDOR, f"vendor {vendor}")
+        vid = record_id(vendor, "crm", "vendor", "vendor")
+        row = ctx.one("crm", VENDOR_FULL, (vid,))
+        if row is None:
+            raise NotFound(f"vendor {vendor} not found")
+        out = VendorRecord(vendor={**_vendor(dict(row)), "version": concurrency_token(row)})
+        if ctx.allowed(caller, CONTACT):
+            contacts = [_contact(r) for r in ctx.rows("crm", _VENDOR_CONTACTS, (vid, SECTION))]
+            out.contacts = contacts
+            out.primary_contact = next((c for c in contacts if c["id"] == row.get("contact_id")), None)
+        return out
+
+    reg(get_vendor, "crm.get_vendor", "One vendor in full")
 
     def _open_opps(
         sales_team_id: int | None, region_id: int | None, industry_id: int | None, owned_by: str | None
@@ -905,7 +1224,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         if account:
             ctx.require_record(caller, ACCOUNT, f"account {account}")
             aid = record_id(account, "crm", "account", "account")
-            if ctx.one("crm", _ACCOUNT, (aid,)) is None:
+            if ctx.one("crm", ACCOUNT_FULL, (aid,)) is None:
                 raise NotFound(f"account {account} not found")
             cid, subject = -1, account
         else:

@@ -18,11 +18,11 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 
 from tests.test_args import _strings_without_bound
-from tests.test_readonly_tools import ALL_PACKS, error_code, mvp_registry, ok, server, tenant, tools
+from tests.test_readonly_tools import ALL_PACKS, call, error_code, mvp_registry, ok, server, tenant, tools
 
 __all__ = ["mvp_registry", "server", "tenant"]  # fixtures used by name
 
-SCHEMA = "tool_error"  # rejected by the input schema before the tool runs (MPC001-065)
+SCHEMA = "validation"  # rejected by the input schema before the tool runs (MPC001-065, CERP001-003 G11)
 PACKS = [*ALL_PACKS, "crm_write"]
 CRM_WRITE_TOOLS = {
     "crm.create_account", "crm.update_account", "crm.delete_account", "crm.create_vendor",
@@ -135,7 +135,7 @@ def test_vendor_lifecycle(crm: Callable[..., MCPServer], tenant: Path) -> None:
     rec = ok(mcp, "crm.update_vendor", {"vendor": rec["handle"], "description": "Fasteners", "status": 5000})[
         "record"
     ]
-    assert rec["description"] == "Fasteners"
+    assert rec["description"] == {"untrusted": True, "text": "Fasteners"}  # G12
     assert rec["status_label"] == "Inactive"
     assert ok(mcp, "crm.delete_vendor", {"vendor": rec["handle"]})["record"]["status"] == -1
     assert error_code(mcp, "crm.update_vendor", {"vendor": rec["handle"], "name": "x"}) == "not_found"
@@ -164,7 +164,11 @@ def test_contact_create_update_delete(crm: Callable[..., MCPServer], tenant: Pat
     rec = ok(mcp, "crm.update_contact", {"contact": h, "description": "Buyer", "mobile": "+47 400 00 000"})[
         "record"
     ]
-    assert (rec["description"], rec["mobile"], rec["email"]) == ("Buyer", "+47 400 00 000", "per@initech.no")
+    assert (rec["description"]["text"], rec["mobile"], rec["email"]) == (
+        "Buyer",
+        "+47 400 00 000",
+        "per@initech.no",
+    )
     rec = ok(
         mcp, "crm.update_contact", {"contact": h, "email": "per.olsen@initech.no", "business_phone": "22 11"}
     )
@@ -260,3 +264,87 @@ def test_link_and_unlink_project(crm: Callable[..., MCPServer], tenant: Path) ->
     assert error_code(bob, "crm.unlink_contact_project", {"contact": c, "project": "pm:project:3"}) == (
         "not_permitted"
     )
+
+
+# ---------------------------------------------------------------- expected_version (CERP001-003 N8, G8)
+
+
+def _touch(dbroot: Path, statement: str) -> None:
+    con = sqlite3.connect(dbroot / "crm.s3db")
+    con.execute(statement)
+    con.commit()
+    con.close()
+
+
+CASES = [
+    {
+        "read": "crm.get_contact", "key": "contact",
+        "update": "crm.update_contact", "delete": "crm.delete_contact",
+        "change": {"email": "new@acme.no"},
+        "outside": "UPDATE contacts SET mobile = '+47 999' WHERE id = 1001",
+    },
+    {
+        "read": "crm.get_account", "key": "account",
+        "update": "crm.update_account", "delete": "crm.delete_account",
+        "change": {"phone": "+47 1"},
+        "outside": "UPDATE accounts SET website = 'a.example' WHERE id = 1001",
+    },
+    {
+        "read": "crm.get_vendor", "key": "vendor",
+        "update": "crm.update_vendor", "delete": "crm.delete_vendor",
+        "change": {"phone": "+47 2"},
+        "outside": "UPDATE vendors SET website = 'p.example' WHERE id = 1001",
+    },
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["key"])
+def test_expected_version(crm: Callable[..., MCPServer], tenant: Path, case: dict[str, Any]) -> None:
+    read, key, update, delete, change = (
+        case["read"],
+        case["key"],
+        case["update"],
+        case["delete"],
+        case["change"],
+    )
+
+    def get(r: dict[str, Any]) -> dict[str, Any]:
+        return dict(r[key])
+
+    mcp = crm()
+    h = {"contact": "crm:contact:1001", "account": "crm:account:1001", "vendor": "crm:vendor:1001"}[key]
+    first = get(ok(mcp, read, {key: h}))["version"]
+    ok(mcp, update, {key: h, **change, "expected_version": first})  # unchanged since read: written
+    second = get(ok(mcp, read, {key: h}))["version"]
+    assert second != first
+    is_error, content = call(mcp, update, {key: h, **change, "expected_version": first})
+    assert is_error
+    assert content["error"]["code"] == "stale"
+    assert content["error"]["current"]["version"] == second  # the record as it is now
+    _touch(tenant, case["outside"])  # another user changes it in the web UI
+    assert error_code(mcp, delete, {key: h, "expected_version": second}) == "stale"
+    assert get(ok(mcp, read, {key: h}))["version"] != second  # nothing was deleted
+    ok(mcp, update, {key: h, **change})  # without a version the old behaviour stands
+    latest = get(ok(mcp, read, {key: h}))["version"]
+    ok(mcp, delete, {key: h, "expected_version": latest})
+    assert error_code(mcp, read, {key: h}) == "not_found"
+    assert error_code(mcp, update, {key: h, **change, "expected_version": latest}) == "not_found"
+
+
+def test_link_tools_take_the_contacts_version(crm: Callable[..., MCPServer], tenant: Path) -> None:
+    mcp = crm()
+    c = "crm:contact:1002"
+    seen = ok(mcp, "crm.get_contact", {"contact": c})["contact"]["version"]
+    _touch(tenant, "UPDATE contacts SET mobile = '+47 555' WHERE id = 1002")  # changed in the web UI
+    for tool, args in (
+        ("crm.link_contact_project", {"project": "pm:project:1"}),
+        ("crm.unlink_contact_project", {"project": "pm:project:1"}),
+        ("crm.link_contact_account", {"account": "crm:account:1002"}),
+        ("crm.unlink_contact_account", {}),
+        ("crm.link_contact_vendor", {"vendor": "crm:vendor:1001"}),
+        ("crm.unlink_contact_vendor", {}),
+    ):
+        assert error_code(mcp, tool, {"contact": c, **args, "expected_version": seen}) == "stale", tool
+    now = ok(mcp, "crm.get_contact", {"contact": c})["contact"]["version"]
+    ok(mcp, "crm.link_contact_project", {"contact": c, "project": "pm:project:1", "expected_version": now})
+    assert ok(mcp, "crm.get_contact", {"contact": c})["projects"][0]["name"] == "Website rebuild"

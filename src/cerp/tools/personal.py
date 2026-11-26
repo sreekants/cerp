@@ -20,9 +20,11 @@ from typing import Any, Final
 
 from pydantic import BaseModel, Field
 
+from cerp.data.records import version_of
 from cerp.tools.context import Reads, Registrar, ToolContext, handle, parse_day, stamp
 from cerp.tools.crm import ACTIVITY, REMINDER, TICKET, activity_row
 from cerp.tools.labels import PRIORITY, TASK_STATUS, TICKET_STATUS, with_labels
+from cerp.tools.personal_write import REMINDER_VERSION
 from cerp.tools.pm import MILESTONE, TASK, open_tasks_for
 
 READS: Final[Reads] = {
@@ -117,7 +119,12 @@ class WeeklyReview(BaseModel):
 
 
 def _waiting(row: dict[str, Any]) -> dict[str, Any]:
-    return {"kind": "waiting for", "handle": handle("personal", "waiting", row["id"]), **row}
+    return {
+        "kind": "waiting for",
+        "handle": handle("personal", "waiting", row["id"]),
+        "version": version_of(row, REMINDER_VERSION),
+        **row,
+    }
 
 
 def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one closure per tool

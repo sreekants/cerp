@@ -15,6 +15,7 @@ Sections marked *reloadable* change at runtime on SIGHUP or when the file is sav
 | `server.protocol_versions` | list[str] | `['2025-06-18', '2025-11-25', '2026-07-28']` |  |
 | `server.discovery_requires_auth` | bool | `True` |  |
 | `server.reload_poll_seconds` | float | `5.0` |  |
+| `server.fixed_clock` | datetime \| None | — |  |
 | **`http`** | section | |  |
 | `http.host` | str | `'127.0.0.1'` |  |
 | `http.port` | int | `7411` |  |
@@ -74,8 +75,9 @@ Sections marked *reloadable* change at runtime on SIGHUP or when the file is sav
 | `limits.anonymous_burst` | int | `5` |  |
 | `kill_switches` | dict[str, bool] | `{}` | *Reloadable.* |
 | **`tools`** | section | |  |
-| `tools.packs` | list[Literal['pm', 'crm', 'dms', 'personal', 'pm_write', 'personal_write', 'crm_write', 'dms_write']] | `[]` |  |
+| `tools.packs` | list[Literal['pm', 'crm', 'dms', 'im', 'personal', 'pm_write', 'personal_write', 'crm_write', 'dms_write']] | `[]` |  |
 | `tools.cursor_ttl_seconds` | int | `900` |  |
+| `tools.active_projects_only` | bool | `False` |  |
 | **`notify`** | section | |  |
 | `notify.enabled` | bool | `False` |  |
 | `notify.url` | str | `'http://127.0.0.1:4080'` | the webos node serving /.Cluster/MessageQueue |

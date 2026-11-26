@@ -40,6 +40,7 @@ PROJECT_STAGE: Final = {
     900000: "Closed",
 }
 PROJECT_FINISHED: Final = (610000, 700000, 900000)
+ACTIVE_BELOW: Final = 600000  # active projects: a stage below Deferred (Portal My Tasks, CERP001-003 N5)
 
 # OPTIONS.REFERENCE.TYPE, stored in dms.resources.type (docs/webos/lang, dms.INSTRUCTIONS.md §4 rule 4).
 REFERENCE_TYPE: Final = {
@@ -123,6 +124,18 @@ OWED: Final = (10000, 15000)
 # OPTIONS.TICKET.STATUS (im.md §3.1). 5000 Closed is the only terminal state.
 TICKET_STATUS: Final = {1000: "Open", 2000: "Fixed", 3000: "Reviewed", 4000: "Tested", 5000: "Closed"}
 TICKET_CLOSED: Final = 5000
+# OPTIONS.TICKET.SEVERITY and OPTIONS.TICKET.TYPE (im.md §3.4, §3.2): what the web UI shows.
+TICKET_SEVERITY: Final = {100: "Error or Fault", 200: "No Work Around", 300: "Work Around"}
+TICKET_TYPE: Final = {
+    100: "Defect",
+    200: "Feature Requirement",
+    250: "Feature Request",
+    300: "Nice to Have",
+    350: "Cosmetic",
+}
+# The 2026-08-16 bulk import's scale (im.md §3.4, data conflict): 400 and 500 have no label in webos. They are
+# reported as what the import meant, flagged as such, until the owner decides (CERP001-003 N4).
+IMPORTED_SEVERITY: Final = {400: "Critical", 500: "Blocker"}
 
 
 def label(codes: Mapping[int, str], value: Any) -> str | None:

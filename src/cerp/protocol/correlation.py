@@ -25,6 +25,17 @@ def parse_traceparent(value: str | None) -> str | None:
     return m.group(1)
 
 
+_TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def parse_trace_id(value: object) -> str | None:
+    """A bare 32-hex trace id (the chatbot's, CHAT001-052), else None; all-zero ids are invalid."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    return v if _TRACE_ID.match(v) and set(v) != {"0"} else None
+
+
 def current_trace() -> str | None:
     return _trace.get()
 

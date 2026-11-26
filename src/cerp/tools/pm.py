@@ -25,6 +25,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field
 
+from cerp.data.records import version_of
 from cerp.protocol.args import HandleText, ShortText
 from cerp.protocol.errors import NotFound
 from cerp.tools.context import (
@@ -40,6 +41,7 @@ from cerp.tools.context import (
     record_id,
 )
 from cerp.tools.labels import (
+    ACTIVE_BELOW,
     PRIORITY,
     PROJECT_STAGE,
     TASK_CANCELLED,
@@ -124,6 +126,7 @@ SELECT p.id, p.name, p.stage, p.owner, p.parent_id, p.account_id, p.team_id, p.b
 FROM projects p
 WHERE (:stage IS NULL OR p.stage = :stage)
   AND (:open_only = 0 OR IFNULL(p.stage, 0) NOT IN (610000, 700000, 900000))
+  AND (:active = 0 OR p.stage < 600000)
   AND (:text IS NULL OR p.name LIKE :text ESCAPE '\\' OR p.description LIKE :text ESCAPE '\\')
   AND (:owned_by IS NULL OR p.owner LIKE :owned_by ESCAPE '\\')
   AND (:account_id IS NULL OR p.account_id = :account_id)
@@ -148,9 +151,10 @@ SELECT id, name, stage, owner, owner_id, parent_id, account_id, team_id, budget,
        start_date, expected_end_date, end_date, creation_date, next_action
 FROM projects WHERE id = ?
 """
-_SUBPROJECTS = (
-    "SELECT id, name, stage, owner, parent_id FROM projects WHERE parent_id = ? ORDER BY name, id LIMIT ?"
-)
+_SUBPROJECTS = """
+SELECT id, name, stage, owner, parent_id FROM projects
+WHERE parent_id = :parent AND (:active = 0 OR stage < 600000) ORDER BY name, id LIMIT :limit
+"""
 _PHASES = """
 SELECT id, description, owner, status, start_date, end_date, budgeted_hours
 FROM project_activities WHERE project_id = ? AND IFNULL(status, 0) <> -1
@@ -161,7 +165,7 @@ SELECT id, title, owner, status, due_date FROM milestones
 WHERE project_id = ? AND IFNULL(status, 0) <> -1 ORDER BY due_date, id LIMIT ?
 """
 _LISTS = """
-SELECT id, title, status, priority, project_activity_id, start_date, end_date FROM todo_lists
+SELECT id, project_id, title, status, priority, project_activity_id, start_date, end_date FROM todo_lists
 WHERE project_id = ? AND IFNULL(status, 0) <> -1 ORDER BY sort_order, id LIMIT ?
 """
 _PROJECT_TASKS = """
@@ -174,7 +178,8 @@ ORDER BY i.due_date, i.sort_order, i.id LIMIT ?
 _HOURS = "SELECT IFNULL(SUM(hours), 0) AS hours FROM time_tracks WHERE project_id = ?"
 _SPENT = "SELECT IFNULL(SUM(amount), 0) AS spent FROM expenses WHERE project_id = ?"
 _MY_TASKS = """
-SELECT i.id, i.description, i.status, i.due_date, i.todo_list_id, l.title AS list_title, l.priority,
+SELECT i.id, i.description, i.status, i.due_date, i.assigned_to, i.todo_list_id, l.title AS list_title,
+       l.priority,
        l.project_id, p.name AS project_name
 FROM todo_list_items i
 JOIN todo_lists l ON l.id = i.todo_list_id
@@ -182,14 +187,15 @@ LEFT JOIN projects p ON p.id = l.project_id
 WHERE IFNULL(i.status, 0) NOT IN (61000, 70000, -1) AND IFNULL(l.status, 0) <> -1
   AND (i.assigned_to = :user
        OR (IFNULL(l.project_id, 0) = 0 AND l.owner_id = :user AND IFNULL(i.assigned_to, 0) = 0))
+  AND (:active = 0 OR IFNULL(l.project_id, 0) = 0 OR p.stage < 600000)
 ORDER BY i.due_date, i.id LIMIT 500
 """
 _WORKLOAD_TASKS = """
 SELECT i.assigned_to AS user_id, i.due_date,
        CASE WHEN typeof(i.estimated) IN ('integer', 'real') THEN i.estimated ELSE 0 END AS estimated
-FROM todo_list_items i JOIN todo_lists l ON l.id = i.todo_list_id
+FROM todo_list_items i JOIN todo_lists l ON l.id = i.todo_list_id LEFT JOIN projects p ON p.id = l.project_id
 WHERE IFNULL(i.status, 0) NOT IN (61000, 70000, -1) AND IFNULL(i.assigned_to, 0) > 0
-  AND IFNULL(l.project_id, 0) > 0
+  AND IFNULL(l.project_id, 0) > 0 AND (:active = 0 OR p.stage < 600000)
   AND substr(i.due_date, 1, 10) BETWEEN :start AND :end
 """
 _WORKLOAD_HOURS = """
@@ -299,7 +305,15 @@ def _week_start(day: dt.date) -> dt.date:
     return day - dt.timedelta(days=day.weekday())
 
 
+# What a task's and a list's version covers: what people see and change (CERP001-003 N8). Every read that
+# returns tasks or lists selects these columns, so all of them give the same version for one record.
+TASK_VERSION: Final = ("id", "todo_list_id", "description", "status", "assigned_to", "due_date")
+LIST_VERSION: Final = ("id", "project_id", "title", "status", "priority", "start_date", "end_date")
+
+
 def _task(row: dict[str, Any]) -> dict[str, Any]:
+    if all(c in row for c in TASK_VERSION):
+        row["version"] = version_of(row, TASK_VERSION)
     row["handle"] = handle("pm", "todo_list_item", row["id"])
     with_labels(row, status=TASK_STATUS)
     if "priority" in row:
@@ -321,24 +335,40 @@ def _project_row(row: dict[str, Any]) -> dict[str, Any]:
     return with_labels(row, stage=PROJECT_STAGE)
 
 
-def open_tasks_for(ctx: ToolContext, user_id: int) -> list[dict[str, Any]]:
-    """A user's open tasks: assigned to them, plus unassigned tasks in their personal lists (MPC001-202)."""
+def open_tasks_for(ctx: ToolContext, user_id: int, active_only: bool | None = None) -> list[dict[str, Any]]:
+    """A user's open tasks: assigned to them, plus unassigned tasks in their personal lists (MPC001-202).
+    With active projects only (the call's choice, else the server's default), tasks of projects that are not
+    active are left out; personal lists have no project and always count (CERP001-003 N5)."""
     out = []
-    for r in ctx.rows("pm", _MY_TASKS, {"user": user_id}):
+    for r in ctx.rows("pm", _MY_TASKS, {"user": user_id, "active": int(ctx.active(active_only))}):
         t = _task(r)
         t["project"] = handle("pm", "project", t.pop("project_id", None))
         out.append(t)
     return out
 
 
-def _load_project(ctx: ToolContext, project: str) -> tuple[int, dict[str, Any]]:
+def _load_project(
+    ctx: ToolContext, project: str, active_only: bool | None = None
+) -> tuple[int, dict[str, Any]]:
     caller = ctx.caller()
     ctx.require_record(caller, PROJECT, f"project {project}")
     pid = record_id(project, "pm", "project", "project")
     row = ctx.one("pm", _PROJECT, (pid,))
     if row is None:
         raise NotFound(f"project {project} not found")
+    if ctx.active(active_only) and not _is_active(row.get("stage")):
+        stage = label(PROJECT_STAGE, row.get("stage")) or "no stage"
+        raise NotFound(
+            f"project {project} is not active ({stage}); ask again with active_only=false to read it anyway"
+        )
     return pid, row
+
+
+def _is_active(stage: Any) -> bool:
+    try:
+        return int(stage) < ACTIVE_BELOW
+    except (TypeError, ValueError):
+        return False
 
 
 # ---------------------------------------------------------------- tools
@@ -362,11 +392,14 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         sort: Literal["created", "name", "start", "end", "stage"] = "created",
         limit: int = 25,
         cursor: CursorText | None = None,
+        active_only: bool | None = None,
     ) -> ProjectPage:
         """Find projects by words in the name or description, stage, owner name, customer account,
         parent project, team or start/end date range (YYYY-MM-DD). Stage codes: 100000 New, 110000 Not
         Started, 200000 In Progress, 500001 Planned, 600000 Deferred, 610000 Cancelled, 700000 Completed,
-        900000 Closed; open_only excludes the last three. Page with `cursor` (limit 1-100)."""
+        900000 Closed; open_only excludes the last three. `active_only` leaves out Deferred too, and projects
+        with no stage: only projects in play (stage below 600000). Left out, the server's default applies.
+        Page with `cursor` (limit 1-100)."""
         caller = ctx.caller()
         ctx.require(caller, PROJECT)
         args = {
@@ -384,6 +417,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             "ends_to": ends_to,
             "sort": sort,
             "limit": limit,
+            "active_only": ctx.active(active_only),
         }
         size = ctx.page_size(limit)
         offset = ctx.offset("pm.search_projects", args, caller, cursor)
@@ -393,6 +427,7 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             {
                 "stage": stage,
                 "open_only": int(open_only),
+                "active": int(ctx.active(active_only)),
                 "text": like(text) if text else None,
                 "owned_by": like(owned_by) if owned_by else None,
                 "account_id": record_id(account, "crm", "account", "account") if account else None,
@@ -417,19 +452,28 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(search_projects, "pm.search_projects", "Search projects")
 
-    def get_project(project: HandleText) -> ProjectOverview:
+    def get_project(project: HandleText, active_only: bool | None = None) -> ProjectOverview:
         """One project (handle pm:project:<id>) with its parent and sub-projects, phases, milestones
         (next due, missed, at risk), task counts and % complete, overdue and due-this-week tasks, hours
-        logged and money spent against the budget. Overdue and at-risk come from dates and statuses."""
+        logged and money spent against the budget. Overdue and at-risk come from dates and statuses.
+        With `active_only` (or the server's default) a project that is not active is refused with its stage,
+        and only active sub-projects are listed."""
         caller = ctx.caller()
-        pid, row = _load_project(ctx, project)
+        pid, row = _load_project(ctx, project, active_only)
         today = ctx.now().date()
         week_end = today + dt.timedelta(days=6 - today.weekday())
         parent = ctx.one("pm", _PROJECT, (row["parent_id"],)) if row.get("parent_id") else None
         out = ProjectOverview(
             project=_project_row(dict(row)),
             parent=_project_row(parent) if parent else None,
-            subprojects=[_project_row(r) for r in ctx.rows("pm", _SUBPROJECTS, (pid, LIMIT_SECTION))],
+            subprojects=[
+                _project_row(r)
+                for r in ctx.rows(
+                    "pm",
+                    _SUBPROJECTS,
+                    {"parent": pid, "active": int(ctx.active(active_only)), "limit": LIMIT_SECTION},
+                )
+            ],
             as_of=today.isoformat(),
         )
         if ctx.allowed(caller, PHASE):
@@ -481,15 +525,16 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(get_project, "pm.get_project", "Project overview")
 
-    def my_tasks() -> MyTasks:
+    def my_tasks(active_only: bool | None = None) -> MyTasks:
         """Your own open tasks across all projects and your personal task lists, grouped as overdue,
-        today, this week (to Sunday), later and no date, with project and list names."""
+        today, this week (to Sunday), later and no date, with project and list names. `active_only` leaves
+        out tasks of projects that are not active (Deferred and above); left out, the server's default."""
         caller = ctx.caller()
         ctx.require(caller, TASK)
         today = ctx.now().date()
         week_end = today + dt.timedelta(days=6 - today.weekday())
         out = MyTasks(overdue=[], today=[], this_week=[], later=[], no_date=[], as_of=today.isoformat())
-        for t in open_tasks_for(ctx, caller.user_id):
+        for t in open_tasks_for(ctx, caller.user_id, active_only):
             day = parse_day(t["due_date"])
             if day is None:
                 out.no_date.append(t)
@@ -505,10 +550,11 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(my_tasks, "pm.my_tasks", "My tasks")
 
-    def workload(weeks: int = 4, start: DateText | None = None) -> Workload:
+    def workload(weeks: int = 4, start: DateText | None = None, active_only: bool | None = None) -> Workload:
         """Load per person and week across projects: the `estimated` value of open tasks due that week
         and the hours logged. Starts on the Monday of `start` (default this week) for 1-12 weeks. No
-        capacity data exists yet, so this shows load only."""
+        capacity data exists yet, so this shows load only. `active_only` counts only tasks of active
+        projects; left out, the server's default applies. Hours logged are always all hours."""
         caller = ctx.caller()
         ctx.require(caller, TASK)
         n = max(1, min(weeks, 12))
@@ -516,9 +562,10 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         last = first + dt.timedelta(days=7 * n - 1)
         week_keys = [(first + dt.timedelta(days=7 * i)).isoformat() for i in range(n)]
         bounds = {"start": first.isoformat(), "end": last.isoformat()}
+        task_bounds = {**bounds, "active": int(ctx.active(active_only))}
         est: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
         hours: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-        for r in ctx.rows("pm", _WORKLOAD_TASKS, bounds):
+        for r in ctx.rows("pm", _WORKLOAD_TASKS, task_bounds):
             day = parse_day(r["due_date"])
             if day is not None:
                 est[int(r["user_id"])][_week_start(day).isoformat()] += float(r["estimated"] or 0)
@@ -554,10 +601,13 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(workload, "pm.workload", "Workload by person")
 
-    def board(project: HandleText, group_by: Literal["status", "phase"] = "status") -> Board:
-        """A project's tasks as board columns, grouped by task status or by phase (project activity)."""
+    def board(
+        project: HandleText, group_by: Literal["status", "phase"] = "status", active_only: bool | None = None
+    ) -> Board:
+        """A project's tasks as board columns, grouped by task status or by phase (project activity). With
+        `active_only` (or the server's default) a project that is not active is refused with its stage."""
         caller = ctx.caller()
-        pid, _ = _load_project(ctx, project)
+        pid, _ = _load_project(ctx, project, active_only)
         ctx.require(caller, TASK)
         ctx.require(caller, TASK_LIST)
         tasks = [_task(r) for r in ctx.rows("pm", _PROJECT_TASKS, (pid, 5000))]
@@ -585,12 +635,12 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(board, "pm.board", "Project board")
 
-    def timeline(project: HandleText) -> Timeline:
+    def timeline(project: HandleText, active_only: bool | None = None) -> Timeline:
         """A project's phases, milestones, task lists and tasks with their dates, in date order, for
         drawing a timeline; tasks with no due date are listed separately. Sections you cannot read are
-        null."""
+        null. With `active_only` (or the server's default) a project that is not active is refused."""
         caller = ctx.caller()
-        pid, row = _load_project(ctx, project)
+        pid, row = _load_project(ctx, project, active_only)
         phases = (
             [with_labels(dict(r), status=TASK_STATUS) for r in ctx.rows("pm", _PHASES, (pid, LIMIT_SECTION))]
             if ctx.allowed(caller, PHASE)
@@ -605,7 +655,10 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
             else None
         )
         lists = (
-            [with_labels(dict(r), status=TASK_STATUS) for r in ctx.rows("pm", _LISTS, (pid, LIMIT_SECTION))]
+            [
+                with_labels({**r, "version": version_of(r, LIST_VERSION)}, status=TASK_STATUS)
+                for r in ctx.rows("pm", _LISTS, (pid, LIMIT_SECTION))
+            ]
             if ctx.allowed(caller, TASK_LIST)
             else None
         )

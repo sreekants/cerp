@@ -73,6 +73,12 @@ def concurrency_token(row: Mapping[str, Any]) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:32]
 
 
+def version_of(row: Mapping[str, Any], columns: tuple[str, ...]) -> str:
+    """The concurrency token of the named columns only, so reads that select more or fewer columns agree
+    on one record's version (CERP001-003 G8)."""
+    return concurrency_token({c: row.get(c) for c in columns})
+
+
 def _coerce_default(value: str | None) -> Any:
     if value is None:
         return None

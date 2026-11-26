@@ -24,7 +24,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, StringConstraints
 
 from cerp.auth.authorize import Caller
-from cerp.data.records import clean_row
+from cerp.data.records import clean_row, version_of
 from cerp.data.security import SecurityUnavailable
 from cerp.protocol.args import HandleText
 from cerp.protocol.errors import NotFound, ValidationError
@@ -35,12 +35,14 @@ from cerp.tools.context import (
     Reads,
     Registrar,
     ToolContext,
+    VersionText,
     handle,
     record_id,
+    require_version,
     stamp,
 )
 from cerp.tools.labels import PRIORITY, TASK_COMPLETED, TASK_STATUS, with_labels
-from cerp.tools.pm import PROJECT, TASK, TASK_LIST
+from cerp.tools.pm import LIST_VERSION, PROJECT, TASK, TASK_LIST, TASK_VERSION
 
 TASK_NEW: Final = 10000
 DELETED: Final = -1
@@ -98,8 +100,12 @@ GUARDS: Final = (PROJECT, TASK_LIST, TASK)
 
 # ---------------------------------------------------------------- SQL (constant; values bound)
 
-_LIST = "SELECT id, project_id, owner_id, status FROM todo_lists WHERE id = ?"
-_ITEM = "SELECT id, todo_list_id, status FROM todo_list_items WHERE id = ?"
+_LIST = """
+SELECT id, project_id, owner_id, title, status, priority, start_date, end_date FROM todo_lists WHERE id = ?
+"""
+_ITEM = (
+    "SELECT id, todo_list_id, description, status, assigned_to, due_date FROM todo_list_items WHERE id = ?"
+)
 _PROJECT_EXISTS = "SELECT 1 FROM projects WHERE id = ?"
 _LIST_OUT = """
 SELECT id, project_id, title, description, status, priority, sort_order, start_date, end_date, owner,
@@ -217,6 +223,7 @@ def _plate(con: sqlite3.Connection, statement: str, key: int) -> set[int]:
 
 def _list_out(con: sqlite3.Connection, list_id: int) -> dict[str, Any]:
     row = _one(con, _LIST_OUT, (list_id,)) or {"id": list_id}
+    row["version"] = version_of(row, LIST_VERSION)
     row["handle"] = handle("pm", "todo_list", list_id)
     row["project"] = handle("pm", "project", row.pop("project_id", None))
     row["personal"] = row["project"] is None
@@ -225,6 +232,7 @@ def _list_out(con: sqlite3.Connection, list_id: int) -> dict[str, Any]:
 
 def _item_out(con: sqlite3.Connection, item_id: int) -> dict[str, Any]:
     row = _one(con, _ITEM_OUT, (item_id,)) or {"id": item_id}
+    row["version"] = version_of(row, TASK_VERSION)
     row["handle"] = handle("pm", "todo_list_item", item_id)
     row["todo_list"] = handle("pm", "todo_list", row.pop("todo_list_id", None))
     return with_labels(row, status=TASK_STATUS)
@@ -292,14 +300,18 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         priority: Priority | None = None,
         start_date: DateText | None = None,
         end_date: DateText | None = None,
+        expected_version: VersionText | None = None,
     ) -> TodoListResult:
         """Change a to-do list (handle pm:todo_list:<id>): its title, description, priority (9 Critical,
-        7 High, 5 Medium, 1 Low) or dates (YYYY-MM-DD). Fields you leave out are unchanged."""
+        7 High, 5 Medium, 1 Low) or dates (YYYY-MM-DD). Fields you leave out are unchanged. Pass the
+        `version` you read as `expected_version`: if the list changed since, nothing is written and the
+        error `stale` returns it as it is now."""
         caller = ctx.caller()
         ctx.require_to(caller, TASK_LIST, "Edit", "change to-do lists")
         lid = record_id(todo_list, "pm", "todo_list", "todo_list")
         with ctx.writer("pm") as con:
-            _open_list(con, caller, lid, f"to-do list {todo_list}")
+            row = _open_list(con, caller, lid, f"to-do list {todo_list}")
+            require_version(row, LIST_VERSION, expected_version, f"to-do list {todo_list}")
             users = _plate(con, _PLATE_LIST, lid)  # the list's title and priority show on its tasks' cards
             con.execute(
                 _UPDATE_LIST,
@@ -318,14 +330,18 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(update_todo_list, "pm.update_todo_list", "Change a to-do list", IDEMPOTENT_WRITE)
 
-    def delete_todo_list(todo_list: HandleText) -> TodoListResult:
+    def delete_todo_list(
+        todo_list: HandleText, expected_version: VersionText | None = None
+    ) -> TodoListResult:
         """Delete a to-do list (handle pm:todo_list:<id>). The list is marked deleted (status -1) and
-        hidden with its tasks; nothing is erased, so an administrator can restore it."""
+        hidden with its tasks; nothing is erased, so an administrator can restore it. With
+        `expected_version`, a list changed since you read it is not deleted (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, TASK_LIST, "Delete", "delete to-do lists")
         lid = record_id(todo_list, "pm", "todo_list", "todo_list")
         with ctx.writer("pm") as con:
-            _open_list(con, caller, lid, f"to-do list {todo_list}")
+            row = _open_list(con, caller, lid, f"to-do list {todo_list}")
+            require_version(row, LIST_VERSION, expected_version, f"to-do list {todo_list}")
             users = _plate(con, _PLATE_LIST, lid)  # its tasks leave their plates with it
             con.execute(_DELETE_LIST, (lid,))
             out = TodoListResult(todo_list=_list_out(con, lid))
@@ -384,15 +400,18 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
         assigned_to: int | None = None,
         estimated: Annotated[int, Field(ge=0, le=100000)] | None = None,
         category: CategoryText | None = None,
+        expected_version: VersionText | None = None,
     ) -> TaskResult:
         """Change a task (handle pm:todo_list_item:<id>): description (at most 128 characters), due date
         (YYYY-MM-DD), assignee (webos user id), estimate in hours or category. Fields you leave out are
-        unchanged. Use pm.check_task to complete it and pm.set_task_comment for its comment."""
+        unchanged. Use pm.check_task to complete it and pm.set_task_comment for its comment. Pass the task's
+        `version` as `expected_version`: if it changed since, nothing is written (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, TASK, "Edit", "change tasks")
         iid = record_id(task, "pm", "todo_list_item", "task")
         with ctx.writer("pm") as con:
-            _, lst = _open_item(con, caller, iid, f"task {task}")
+            item, lst = _open_item(con, caller, iid, f"task {task}")
+            require_version(item, TASK_VERSION, expected_version, f"task {task}")
             _check_assignee(ctx, caller, assigned_to, personal=_as_int(lst["project_id"]) == 0)
             users = _plate(con, _PLATE_ITEM, iid)  # before: a reassignment rings the user it leaves
             con.execute(
@@ -413,27 +432,35 @@ def register(reg: Registrar, ctx: ToolContext) -> None:  # noqa: PLR0915 - one c
 
     reg(update_task, "pm.update_task", "Change a task", IDEMPOTENT_WRITE)
 
-    def set_task_comment(task: HandleText, comment: CommentText) -> TaskResult:
+    def set_task_comment(
+        task: HandleText, comment: CommentText, expected_version: VersionText | None = None
+    ) -> TaskResult:
         """Add or replace the comment on a task (handle pm:todo_list_item:<id>). A task holds one comment
-        of at most 128 characters; an empty comment clears it."""
+        of at most 128 characters; an empty comment clears it. With `expected_version`, a task changed
+        since you read it is left alone (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, TASK, "Edit", "change tasks")
         iid = record_id(task, "pm", "todo_list_item", "task")
         with ctx.writer("pm") as con:
-            _open_item(con, caller, iid, f"task {task}")
+            item, _ = _open_item(con, caller, iid, f"task {task}")
+            require_version(item, TASK_VERSION, expected_version, f"task {task}")
             con.execute(_COMMENT_ITEM, (comment or None, iid))
             return TaskResult(task=_item_out(con, iid))
 
     reg(set_task_comment, "pm.set_task_comment", "Comment on a task", IDEMPOTENT_WRITE)
 
-    def check_task(task: HandleText, done: bool = True) -> TaskResult:
+    def check_task(
+        task: HandleText, done: bool = True, expected_version: VersionText | None = None
+    ) -> TaskResult:
         """Check off a task (handle pm:todo_list_item:<id>): status Completed (70000). With done=false it
-        is unchecked and becomes New (10000) again. The list's own status is not changed."""
+        is unchecked and becomes New (10000) again. The list's own status is not changed. With
+        `expected_version`, a task changed since you read it is left alone (error `stale`)."""
         caller = ctx.caller()
         ctx.require_to(caller, TASK, "Edit", "change tasks")
         iid = record_id(task, "pm", "todo_list_item", "task")
         with ctx.writer("pm") as con:
-            _open_item(con, caller, iid, f"task {task}")
+            item, _ = _open_item(con, caller, iid, f"task {task}")
+            require_version(item, TASK_VERSION, expected_version, f"task {task}")
             users = _plate(con, _PLATE_ITEM, iid)  # a completed task leaves the plate; unchecked, it returns
             con.execute(_STATUS_ITEM, (TASK_COMPLETED if done else TASK_NEW, iid))
             out = TaskResult(task=_item_out(con, iid))

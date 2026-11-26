@@ -40,7 +40,8 @@ from cerp.auth.principals import PrincipalMapper
 from cerp.data.domains import DomainUnavailable
 from cerp.data.doorbell import Doorbell
 from cerp.data.handles import Handle, HandleError
-from cerp.data.records import clean_row
+from cerp.data.idempotency import IdempotencyStore
+from cerp.data.records import clean_row, version_of
 from cerp.data.registry import Registry
 from cerp.data.security import SecurityDirectory, SecurityUnavailable
 from cerp.data.sqlite import Databases
@@ -48,10 +49,11 @@ from cerp.data.tenants import TenantDatabases
 from cerp.protocol.audit import note_webos_user
 from cerp.protocol.confirm import ConfirmSigner
 from cerp.protocol.cursors import CursorSigner, query_digest
-from cerp.protocol.errors import NotFound, NotPermitted, ValidationError
+from cerp.protocol.errors import NotFound, NotPermitted, StaleError, Unavailable, ValidationError
 from cerp.protocol.killswitch import KillSwitch
 from cerp.protocol.scopes import ScopePolicy
 from cerp.protocol.tooling import register_tool
+from cerp.tools.untrusted import marked
 
 log = logging.getLogger("cerp.tools")
 
@@ -127,10 +129,14 @@ class Registrar:
     killswitch: KillSwitch
     scopes: ScopePolicy
     names: list[str] = field(default_factory=list)
+    writes: Callable[[Callable[..., Any], str], Callable[..., Any]] | None = None  # e.g. idempotency (G9)
 
     def __call__(
         self, fn: Callable[..., Any], name: str, title: str, annotations: ToolAnnotations = READ_ONLY
     ) -> None:
+        if self.writes is not None and not annotations.read_only_hint:
+            fn = self.writes(fn, name)
+        fn = marked(fn)  # outermost: a replayed idempotent result is marked too (G12)
         register_tool(
             self.mcp,
             fn,
@@ -141,6 +147,46 @@ class Registrar:
             scopes=self.scopes,
         )
         self.names.append(name)
+
+
+VersionText = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+"""A record's ``version`` from a read, passed back as ``expected_version`` (CERP001-003 N8)."""
+VERSION_DOC: Final = (
+    "Pass the `version` you read as `expected_version`: if the record changed since, nothing is written and "
+    "the error `stale` returns it as it is now."
+)
+
+
+def require_version(
+    row: Mapping[str, Any] | None, columns: tuple[str, ...], expected: str | None, what: str
+) -> None:
+    """Inside a write transaction: refuse with ``stale`` unless ``row`` still has the version read (G8)."""
+    if expected is None:
+        return
+    if row is None:
+        raise NotFound(f"{what} not found")
+    version = version_of(row, columns)
+    if version != expected:
+        raise StaleError(
+            f"{what} changed since you read it, so nothing was changed. Show what it holds now; ask again.",
+            field="expected_version",
+            current={**{c: row.get(c) for c in columns}, "version": version},
+        )
+
+
+_BUSY: Final = ("database is locked", "database table is locked", "busy")
+_SQL_MISTAKE: Final = ("no such column", "no such table", "syntax error", "ambiguous column")
+
+
+def _unavailable(exc: BaseException, datasource: str) -> BaseException:
+    """A database that can't be read is ``unavailable`` and retryable (G11). Lock contention stays as it is
+    (the boundary answers ``busy``) and a mistake in a statement stays an internal error: neither is the
+    database's state, and the SQL is never shown to the client."""
+    text = str(exc).lower()
+    if any(m in text for m in _BUSY) or any(m in text for m in _SQL_MISTAKE):
+        return exc
+    log.warning("datasource %s unavailable: %s", datasource, type(exc).__name__)
+    return Unavailable(f"the {datasource} data can't be read right now; nothing was changed")
 
 
 def parse_day(text: str | None) -> dt.date | None:
@@ -183,6 +229,8 @@ class ToolContext:
     doorbell: Doorbell | None = None  # the Portal planners' doorbells (config ``notify``, PTL001-311)
     notify_domain: tuple[str, str] | None = None  # the default databases' webos domain: (name, GUID)
     confirms: ConfirmSigner = field(default_factory=ConfirmSigner)  # destructive tools (MPC001-064)
+    active_projects_only: bool = False  # the default of pm's active_only (config tools, CERP001-003 N5)
+    idempotency: IdempotencyStore | None = None  # cerp's own store; None without data.state_dir (G9)
     _privileges: dict[str, str] = field(default_factory=dict)
     _directories: dict[int, SecurityDirectory] = field(default_factory=dict)
 
@@ -299,8 +347,14 @@ class ToolContext:
     def rows(
         self, datasource: str, statement: str, params: Mapping[str, Any] | tuple[Any, ...] = ()
     ) -> list[dict[str, Any]]:
-        with self.active_databases().reader(datasource) as con:
-            return [clean_row(dict(r)) for r in con.execute(statement, params).fetchall()]
+        try:
+            with self.active_databases().reader(datasource) as con:
+                return [clean_row(dict(r)) for r in con.execute(statement, params).fetchall()]
+        except (sqlite3.OperationalError, sqlite3.DatabaseError, OSError) as exc:
+            mapped = _unavailable(exc, datasource)
+            if mapped is exc:
+                raise
+            raise mapped from exc
 
     @contextmanager
     def writer(self, datasource: str) -> Iterator[sqlite3.Connection]:
@@ -336,6 +390,10 @@ class ToolContext:
 
     def now(self) -> dt.datetime:
         return self.clock()
+
+    def active(self, active_only: bool | None) -> bool:
+        """Whether a pm read leaves out projects that are not active: the call's choice, else the default."""
+        return self.active_projects_only if active_only is None else active_only
 
     @staticmethod
     def page_size(limit: int | None) -> int:

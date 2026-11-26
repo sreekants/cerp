@@ -14,7 +14,7 @@ Two kinds of failure reach a client:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, Final
 
 import mcp_types
@@ -38,7 +38,10 @@ JSONRPC_CODES: Final[dict[str, int]] = {
 
 # ---------------------------------------------------------------- business error codes (MPC001-086)
 
-BUSINESS_CODES: Final = ("validation", "conflict", "not_permitted", "not_found", "rule", "disabled", "busy")
+BUSINESS_CODES: Final = (
+    "validation", "conflict", "stale", "not_permitted", "not_found", "rule", "disabled", "busy",
+    "unavailable",
+)  # fmt: skip
 
 
 class DomainError(Exception):
@@ -53,11 +56,13 @@ class DomainError(Exception):
         *,
         field: str | None = None,
         allowed: Sequence[Any] | None = None,
+        current: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.field = field
         self.allowed = list(allowed) if allowed is not None else None
+        self.current = dict(current) if current is not None else None
 
     def to_payload(self, correlation_id: str) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -70,6 +75,8 @@ class DomainError(Exception):
             body["field"] = self.field
         if self.allowed is not None:
             body["allowed"] = self.allowed
+        if self.current is not None:
+            body["current"] = self.current
         return {"error": body}
 
 
@@ -83,6 +90,13 @@ class ConflictError(DomainError):
     """The record changed since it was read (stale concurrency token) or would duplicate another."""
 
     code = "conflict"
+
+
+class StaleError(ConflictError):
+    """``expected_version`` no longer matches: someone changed the record after it was read. Nothing was
+    written; ``current`` holds the record as it is now (CERP001-003 N8, G8; MPC002-048)."""
+
+    code = "stale"
 
 
 class NotPermitted(DomainError):
@@ -107,6 +121,14 @@ class Disabled(DomainError):
     """The tool or model is switched off by configuration or a kill switch."""
 
     code = "disabled"
+
+
+class Unavailable(DomainError):
+    """The data cannot be read right now (a database file missing, unreadable or being replaced). Nothing
+    was changed; retry later, and tell the user if it persists (CERP001-003 G11)."""
+
+    code = "unavailable"
+    retryable = True
 
 
 class Busy(DomainError):
