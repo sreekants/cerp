@@ -87,14 +87,16 @@ def test_valid_token(idp: Idp) -> None:
     [
         {"aud": "https://other.example/mcp"},
         {"iss": "https://evil.example"},
-        {"exp": int(time.time()) - 120},
-        {"nbf": int(time.time()) + 120},
+        {"exp": -120},  # seconds from when the test runs, not from collection: a long suite outlived +120
+        {"nbf": 120},
         {"sub": None},
         {"exp": None},
     ],
     ids=["other-audience", "other-issuer", "expired", "not-yet-valid", "no-subject", "no-exp"],
 )
 def test_bad_claims_are_refused(idp: Idp, claims: dict[str, Any]) -> None:
+    now = int(time.time())
+    claims = {k: now + v if k in {"exp", "nbf"} and v is not None else v for k, v in claims.items()}
     assert _check(_verifier(), idp.token(**claims)) is None
 
 

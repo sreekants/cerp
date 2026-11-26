@@ -1,0 +1,13 @@
+<WebServiceManifest>	
+	<Description>Receipt Library</Description>	
+	<ClassID>9CC3D1F9-C36A-423E-B681-02C0986F496A</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Receipt</Model>	
+	<ModelDefaults>metadata,coa_id=0,ou,project_id,work_order_id,ticket_id,case_id</ModelDefaults>
+	<DataSource>cfm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships>OwnsMany:ReceiptDetail</Relationships>
+	<DeletedState>status=-1</DeletedState>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>

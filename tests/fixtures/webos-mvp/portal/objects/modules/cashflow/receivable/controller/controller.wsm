@@ -1,0 +1,13 @@
+<WebServiceManifest>	
+	<Description>Receivable Library</Description>	
+	<ClassID>F9DE02E2-D5C6-43EF-BC1B-FAA5DF920034</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>Receivable</Model>	
+	<ModelDefaults>metadata,ou,project_id,work_order_id,ticket_id,case_id,color</ModelDefaults>
+	<DataSource>cfm</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships>OwnsMany:ReceivableDetail</Relationships>
+	<DeletedState>status=-1</DeletedState>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>
