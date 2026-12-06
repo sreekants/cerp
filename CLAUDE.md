@@ -3,6 +3,14 @@
 cerp (Claude ERP) is a Python MCP server that exposes a small business's webos ERP data to Claude, plus Claude
 personas (Bookkeeper, Stock Clerk, …) that work as back-office staff under human approval.
 
+## Platform-agnostic core (decision 0006, MPC001-290)
+
+cerp is becoming a platform-agnostic MCP server: databases, security and tool packs are plugins named by dotted
+path in the configuration file, and the webos plugin (`cerp_webos`) lives in the chatbot codebase
+(`$CLUSTER_DIR/chatbot`, private, Subversion). Decision 0006 is in the Portal:
+`docs/architecture/decisions/0006-cerp-platform-agnostic-core.md`. Until the move is finished the webos code
+below still sits in cerp. New core code must not name webos; put webos knowledge behind the plugin interfaces.
+
 ## Where the requirements are
 
 The requirements live in this repository under `bugs/`:

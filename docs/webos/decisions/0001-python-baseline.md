@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted |
+| **Status** | Accepted; the webos-specific parts superseded by decision 0006 (2026-11-21, Portal `docs/architecture/decisions/0006-cerp-platform-agnostic-core.md`, MPC001-290) |
 | **Date** | 2026-10-22 |
 | **Requirement** | MPC001-160 |
 
