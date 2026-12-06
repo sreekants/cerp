@@ -121,8 +121,18 @@ RECEIVABLE_STATUS: Final = OBLIGATION_STATUS
 PAYABLE_STATUS: Final = OBLIGATION_STATUS
 OWED: Final = (10000, 15000)
 
-# OPTIONS.TICKET.STATUS (im.md §3.1). 5000 Closed is the only terminal state.
-TICKET_STATUS: Final = {1000: "Open", 2000: "Fixed", 3000: "Reviewed", 4000: "Tested", 5000: "Closed"}
+# OPTIONS.TICKET.STATUS (im.md §3.1). 5000 Closed is the only terminal state. 1500, 1700 and 4500 are the
+# service states decided under MPC001-171 (2026-12-06), not yet in lang.en; service types call 1000 "New".
+TICKET_STATUS: Final = {
+    1000: "Open",
+    1500: "In Progress",
+    1700: "On Hold",
+    2000: "Fixed",
+    3000: "Reviewed",
+    4000: "Tested",
+    4500: "Resolved",
+    5000: "Closed",
+}
 TICKET_CLOSED: Final = 5000
 # OPTIONS.TICKET.SEVERITY and OPTIONS.TICKET.TYPE (im.md §3.4, §3.2): what the web UI shows.
 TICKET_SEVERITY: Final = {100: "Error or Fault", 200: "No Work Around", 300: "Work Around"}
@@ -132,10 +142,26 @@ TICKET_TYPE: Final = {
     250: "Feature Request",
     300: "Nice to Have",
     350: "Cosmetic",
+    # MPC001-171, decided 2026-12-06 (300 is lang.en's Nice to Have); not yet in lang.en.
+    400: "Incident",
+    500: "Service Request",
+    600: "Problem",
 }
 # The 2026-08-16 bulk import's scale (im.md §3.4, data conflict): 400 and 500 have no label in webos. They are
 # reported as what the import meant, flagged as such, until the owner decides (CERP001-003 N4).
 IMPORTED_SEVERITY: Final = {400: "Critical", 500: "Blocker"}
+
+# On-hold reasons and resolution codes (MPC001-171 requirement 3, im.md §3.10). No column holds them until
+# MPC001-172; a transition records them in a structured comment.
+ON_HOLD_REASON: Final = {100: "customer", 200: "vendor", 300: "change", 400: "other"}
+RESOLUTION: Final = {
+    100: "fixed",
+    200: "workaround",
+    300: "duplicate",
+    400: "cannot reproduce",
+    500: "not a fault",
+    600: "withdrawn",
+}
 
 
 def label(codes: Mapping[int, str], value: Any) -> str | None:

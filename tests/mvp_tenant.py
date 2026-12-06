@@ -48,6 +48,8 @@ EDITOR_RIGHTS: Final = (
     "ProjectContact.Add", "ProjectContact.Delete",
     # MPC001-287
     "Resource.Add", "Resource.Edit", "Resource.Delete", "Note.Add", "Note.Edit", "Note.Delete",
+    # MPC001-173 / -175 / -176 / -178 (im write pack)
+    "Ticket.Add", "Ticket.Edit", "ReleasedProduct.View", "ProductComponent.View",
 )  # fmt: skip
 
 # CERP001-004: finance reads (SPRINT-002 phase 1)

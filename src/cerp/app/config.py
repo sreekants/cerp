@@ -243,7 +243,17 @@ class LimitsSection(_Section):
 
 
 ToolPack = Literal[
-    "pm", "crm", "dms", "im", "cfm", "personal", "pm_write", "personal_write", "crm_write", "dms_write"
+    "pm",
+    "crm",
+    "dms",
+    "im",
+    "cfm",
+    "personal",
+    "pm_write",
+    "personal_write",
+    "crm_write",
+    "dms_write",
+    "im_write",
 ]
 
 

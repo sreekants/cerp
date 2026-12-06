@@ -23,7 +23,19 @@ from cerp.data.tenants import TenantDatabases
 from cerp.protocol.cursors import CursorSigner
 from cerp.protocol.killswitch import KillSwitch
 from cerp.protocol.scopes import ScopePolicy
-from cerp.tools import cfm, crm, crm_write, dms, dms_write, im, personal, personal_write, pm, pm_write
+from cerp.tools import (
+    cfm,
+    crm,
+    crm_write,
+    dms,
+    dms_write,
+    im,
+    im_write,
+    personal,
+    personal_write,
+    pm,
+    pm_write,
+)
 from cerp.tools.context import Guard, Reads, Registrar, ToolContext, check_reads
 from cerp.tools.idempotent import idempotent
 
@@ -44,6 +56,7 @@ PACKS: Final[dict[str, tuple[PackRegister, Reads, tuple[Guard, ...]]]] = {
     "personal_write": (personal_write.register, personal_write.READS, ()),
     "crm_write": (crm_write.register, crm_write.READS, crm_write.GUARDS),  # decision 0004
     "dms_write": (dms_write.register, dms_write.READS, dms_write.GUARDS),  # MPC001-287
+    "im_write": (im_write.register, im_write.READS, im_write.GUARDS),  # MPC001-173, -175, -176, -178
 }
 
 

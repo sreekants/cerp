@@ -242,10 +242,13 @@ inferred from stored data and is marked as such.
 | `3000` | Reviewed |
 | `4000` | Tested |
 | `5000` | Closed |
+| `1500` | In Progress — service types only; decided 2026-12-06 (MPC001-171), not yet in lang.en |
+| `1700` | On Hold — service types only; decided 2026-12-06, not yet in lang.en |
+| `4500` | Resolved — service types only; decided 2026-12-06, not yet in lang.en |
 
 Normal progression `1000 → 2000 → 3000 → 4000 → 5000`; steps may be skipped. The application derives its
 activity-log verb from the new status (Fixed / Reviewed / Tested / Closed, else "Updated"; a new ticket is
-"Reported", `LogBuilder.cpp`).
+"Reported", `LogBuilder.cpp`). Service types (§3.2) call `1000` **New** and use the states in §3.9.
 
 ### 3.2 `tickets.type` — `OPTIONS.TICKET.TYPE`
 
@@ -256,7 +259,11 @@ activity-log verb from the new status (Fixed / Reviewed / Tested / Closed, else 
 | `250` | Feature Request |
 | `300` | Nice to Have |
 | `350` | Cosmetic |
+| `400` | Incident — decided 2026-12-06 (MPC001-171), not yet in lang.en |
+| `500` | Service Request — decided 2026-12-06, not yet in lang.en |
+| `600` | Problem — decided 2026-12-06, not yet in lang.en |
 
+`100`–`350` follow the development ladder; `400`–`600` (the service types) follow the service states (§3.9).
 The 2026-08-16 bulk import (§10 of `im.INSTRUCTIONS.md`) used `200` for findings it called "Enhancement";
 the web UI shows them as **Feature Requirement**.
 
@@ -337,6 +344,43 @@ Other ranges in the same enum: 1001–1016 projects, 2011–2020 sales, 4001–4
 | `800` | Support |
 | `900` | PhasedOut |
 | `910` | Retired |
+
+### 3.9 State categories and transitions — decided 2026-12-06 (MPC001-171)
+
+| Category | Codes |
+|---|---|
+| open | `1000` |
+| in progress | `1500`, `2000`, `3000` |
+| on hold | `1700` |
+| resolved | `4000`, `4500` |
+| closed | `5000` |
+
+Allowed moves (enforced by cerp's `im.transition_ticket`):
+
+| Types | From | To |
+|---|---|---|
+| `100`–`350` | `1000` Open | `2000`, `3000`, `4000`, `5000` |
+| | `2000` Fixed | `1000`, `3000`, `4000`, `5000` |
+| | `3000` Reviewed | `1000`, `4000`, `5000` |
+| | `4000` Tested | `1000`, `5000` |
+| `400`–`600` | `1000` New | `1500`, `1700`, `4500`, `5000` |
+| | `1500` In Progress | `1700`, `4500`, `5000` |
+| | `1700` On Hold | `1500`, `4500`, `5000` |
+| | `4500` Resolved | `1500` (reopen), `5000` |
+| any | `5000` Closed | none |
+
+Entering *on hold* needs an on-hold reason; entering *resolved* (`4000` or `4500`) needs a resolution code;
+closing an unresolved ticket needs a resolution code; closing always needs the user's confirmation. A ticket of
+any other type (including NULL), or in a status that is not a state of its type, is not moved by cerp.
+
+### 3.10 On-hold reasons and resolution codes — decided 2026-12-06 (MPC001-171)
+
+On-hold reasons: `100` customer, `200` vendor, `300` change, `400` other. Resolution codes: `100` fixed,
+`200` workaround, `300` duplicate, `400` cannot reproduce, `500` not a fault, `600` withdrawn.
+
+No column holds them until the MPC001-172 migration. Until then the transition writes them into a
+`ticket_comments` row in the same transaction, as `[On Hold: customer] <note>`, `[Resolved: fixed] <note>` or
+`[Closed: withdrawn] <note>` (`source = 'claude-mcp'`).
 
 ---
 

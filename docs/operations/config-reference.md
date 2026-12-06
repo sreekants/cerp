@@ -75,7 +75,7 @@ Sections marked *reloadable* change at runtime on SIGHUP or when the file is sav
 | `limits.anonymous_burst` | int | `5` |  |
 | `kill_switches` | dict[str, bool] | `{}` | *Reloadable.* |
 | **`tools`** | section | |  |
-| `tools.packs` | list[Literal['pm', 'crm', 'dms', 'im', 'cfm', 'personal', 'pm_write', 'personal_write', 'crm_write', 'dms_write']] | `[]` |  |
+| `tools.packs` | list[Literal['pm', 'crm', 'dms', 'im', 'cfm', 'personal', 'pm_write', 'personal_write', 'crm_write', 'dms_write', 'im_write']] | `[]` |  |
 | `tools.cursor_ttl_seconds` | int | `900` |  |
 | `tools.active_projects_only` | bool | `False` |  |
 | **`notify`** | section | |  |

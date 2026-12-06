@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>TicketComment Library</Description>	
+	<ClassID>AC45BBDD-8781-48A4-B83F-7D506DDB7058</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>TicketComment</Model>	
+	<ModelDefaults></ModelDefaults>
+	<DataSource>im</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships></Relationships>
+	<AccessPrivilege>Privilege=Ticket</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>
