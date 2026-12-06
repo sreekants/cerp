@@ -51,6 +51,7 @@ Use a writable connection only for the insert transaction itself.
 | Input | Column | Rule |
 |---|---|---|
 | Title | `short_name` | ≤ 80 characters. One line. |
+| Type | `type` | One of `im.md` §3.2: 100 Defect, 200 Feature Requirement, 250 Feature Request, 300 Nice to Have, 350 Cosmetic, 400 Incident, 500 Service Request, 600 Problem. |
 | Product | `released_product_id` | Must exist in `released_products`. |
 | Reporter | `entered_by_id` + `entered_by` | Numeric user id **and** exact display name. |
 
@@ -66,23 +67,23 @@ Use a writable connection only for the insert transaction itself.
 | Environment | `config_info` | `NULL` | |
 | Workaround | `workaround` | `NULL` | |
 | Due date | `due_date` | `NULL` | `YYYY-MM-DD HH:MM:SS`. |
+| Customer account | `account_id` | `0` | A `crm.accounts.id` that exists and is not deleted (`status <> -1`). |
 | Umbrella parent | — | none | A `tickets.id`; creates a `ticket_links` row in step 6. |
 
 ### Always fixed at insert — never take these from the user
 
 | Column | Value | Why |
 |---|---|---|
-| `status` | `1000` | New tickets are Open. |
-| `type` | `100` | Only value in use; domain unknown. |
+| `status` | `1000` | New tickets are Open (New, for the service types; `im.md` §3.1). |
 | `severity` | `100` | Error or Fault. Allowed: `100`, `200` No Work Around, `300` Work Around (`im.md` §3.4). |
 | `reproducible` | `100` | Only value in use; domain unknown. |
 | `creation_time` | now | |
 | `modification_time` | now | Same value as `creation_time` at insert. |
-| `release_id`, `test_config_id`, `case_id`, `account_id`, `asset_id`, `work_order_id` | `0` | `0` means "not set" in this database — never NULL. |
+| `release_id`, `test_config_id`, `case_id`, `asset_id`, `work_order_id` | `0` | `0` means "not set" in this database — never NULL. |
 | `id` | *omitted* | AUTOINCREMENT assigns it. Next value is 1015. |
 
-If the user asks for a `type`, `severity`, or `reproducible` other than `100`, **stop
-and ask which integer to use** — the code tables are single-valued in the data and
+If the user asks for a `type` not in `im.md` §3.2, or a `severity` or `reproducible` not in
+§3.4 / §3.5, **stop and ask which integer to use** — the code tables are single-valued in the data and
 guessing corrupts the taxonomy. Once they answer, record it in `im.md` §3 in the same
 change.
 
@@ -467,4 +468,79 @@ This document is the automation record for `im.s3db`. Keep it current:
 | 2026-08-16 | Recorded confirmed status codes (`2000` = Fixed) from the maintainer; `im.md` §3.1 and §9 updated to match. |
 | 2026-08-16 | Bulk-imported 212 source-tree bug reports as tickets (§10). Established `type=200` Enhancement and the `severity` 100–500 Low→Blocker scale in `im.md` §3.2/3.4. Noted the CLI is now installed (§1) and repurposed `config_info` (`im.md` §2.1) for import provenance. |
 | 2026-10-22 | Codes synced with `lang.en.s3db`, now the authority for enumerations (`docs/webos/lang/lang.md`). Priority scale known (9 Critical … 1 Low). Severity is `100` Error or Fault, `200` No Work Around, `300` Work Around; the 2026-08-16 Low→Blocker scale is superseded and its `400`/`500` rows are flagged in `im.md` §3.4. |
+| 2026-12-06 | Ticket types and the service state model decided (MPC001-171): types `400` Incident, `500` Service Request, `600` Problem (`300` is lang.en's Nice to Have), statuses `1500`/`1700`/`4500`, state categories, on-hold reasons and resolution codes in `im.md` §3.1, §3.2, §3.9, §3.10. §2: `type` is now a required input and `account_id` optional. Added §12 (change, move, comment, watch), as built in cerp's `im_write` pack (MPC001-173, -175, -176, -178). |
+
+---
+
+## 12. Changing, moving, commenting on and watching a ticket
+
+Built into cerp's `im_write` tool pack (`im.update_ticket`, `im.transition_ticket`,
+`im.add_comment`, `im.add_watcher`). Every procedure: read the ticket first (it must
+exist), run the checks, then one `BEGIN IMMEDIATE` transaction that also sets
+`modification_time`, then read the row back. Timestamps are `YYYY-MM-DD HH:MM:SS` local
+time; `creation_time` is never changed.
+
+### 12.1 Change a ticket's fields
+
+Only `short_name` (≤ 80 characters, one line), `description`, `product_component_id`
+(must belong to the ticket's own product, §4.2) and `due_date` are changed this way.
+Status has its own procedure (§12.2); priority, severity, type, product and people are
+not changed by an agent.
+
+A new `description` **replaces** the old text and there is no history table to keep it
+(`im.md` §8 rule 10), so show the user and get their confirmation first.
+
+```sql
+UPDATE tickets SET
+  short_name = COALESCE(:short_name, short_name),
+  description = CASE WHEN :set_description = 1 THEN :description ELSE description END,
+  product_component_id = COALESCE(:component_id, product_component_id),
+  due_date = COALESCE(:due_date, due_date),
+  modification_time = :now
+WHERE id = :id;
+```
+
+### 12.2 Move a ticket to another state
+
+1. Find the ticket's type and status; the move must be listed for that type in `im.md`
+   §3.9. Refuse anything else and offer the allowed moves.
+2. Entering *on hold* (`1700`) needs an on-hold reason; entering *resolved* (`4000`,
+   `4500`) needs a resolution code; closing a ticket that is not resolved needs a
+   resolution code (`im.md` §3.10). Give neither when the move does not need it.
+3. Closing (`5000`) is final: show the user and get their confirmation first.
+4. In one transaction, set the status and record the reason or resolution, with the
+   user's note, as a comment (until MPC001-172 adds columns for them):
+
+```sql
+BEGIN IMMEDIATE;
+UPDATE tickets SET status = :new_status, modification_time = :now WHERE id = :id;
+INSERT INTO ticket_comments (ticket_id, creation_time, owner_id, owner, body, source)
+VALUES (:id, :now, :user_id, :user_name, '[On Hold: customer] ' || :note, 'claude-mcp');
+COMMIT;
+```
+
+The tag is `[<state name>: <reason or resolution>]`, e.g. `[Resolved: workaround]`,
+`[Closed: withdrawn]`, or just `[In Progress]` when the move needs neither.
+
+### 12.3 Add a comment
+
+As §6, with `owner_id` / `owner` the user who writes it and `source = 'claude-mcp'`;
+also set the ticket's `modification_time`. Comments cannot yet be marked internal or
+public (MPC001-172), so write nothing in one that the customer must not see.
+
+### 12.4 Add a watcher
+
+One `ticket_subscribers` row per address, never two for the same address (compared
+without case); set the ticket's `modification_time` when a row is added:
+
+```sql
+INSERT INTO ticket_subscribers (ticket_id, email)
+SELECT :ticket, :email
+WHERE NOT EXISTS (SELECT 1 FROM ticket_subscribers
+                  WHERE ticket_id = :ticket AND lower(email) = lower(:email));
+```
+
+Removing a watcher means deleting the row (the table has no status column); agents do not
+delete (MPC001-169), so it is not done here.
+
 <footer class="copyright" />

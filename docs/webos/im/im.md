@@ -543,7 +543,7 @@ COMMIT;
 
 ```sql
 UPDATE tickets
-SET status = :new_status,          -- 1000 | 2000 | 3000 | 4000 | 5000
+SET status = :new_status,          -- an allowed move for the ticket's type (§3.9)
     modification_time = strftime('%Y-%m-%d %H:%M:%S','now','localtime')
 WHERE id = :id;
 ```
