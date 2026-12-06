@@ -238,7 +238,9 @@ class LimitsSection(_Section):
     anonymous_burst: int = Field(default=5, ge=1)
 
 
-ToolPack = Literal["pm", "crm", "dms", "personal", "pm_write", "personal_write", "crm_write", "dms_write"]
+ToolPack = Literal[
+    "pm", "crm", "dms", "im", "personal", "pm_write", "personal_write", "crm_write", "dms_write", "im_write"
+]
 
 
 class ToolsSection(_Section):

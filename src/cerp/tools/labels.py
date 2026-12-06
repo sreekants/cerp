@@ -120,9 +120,43 @@ RECEIVABLE_STATUS: Final = OBLIGATION_STATUS
 PAYABLE_STATUS: Final = OBLIGATION_STATUS
 OWED: Final = (10000, 15000)
 
-# OPTIONS.TICKET.STATUS (im.md §3.1). 5000 Closed is the only terminal state.
-TICKET_STATUS: Final = {1000: "Open", 2000: "Fixed", 3000: "Reviewed", 4000: "Tested", 5000: "Closed"}
+# OPTIONS.TICKET.STATUS (im.md §3.1). 5000 Closed is the only terminal state. 1500, 1700 and 4500 are the
+# service states decided under MPC001-171 (2026-12-06); service types call 1000 "New".
+TICKET_STATUS: Final = {
+    1000: "Open",
+    1500: "In Progress",
+    1700: "On Hold",
+    2000: "Fixed",
+    3000: "Reviewed",
+    4000: "Tested",
+    4500: "Resolved",
+    5000: "Closed",
+}
 TICKET_CLOSED: Final = 5000
+
+# tickets.type (im.md §3.2): 100 and 200 established 2026-08-16; 300-500 decided under MPC001-171.
+TICKET_TYPE: Final = {
+    100: "Defect",
+    200: "Enhancement",
+    300: "Incident",
+    400: "Service Request",
+    500: "Problem",
+}
+
+# tickets.severity (im.md §3.4).
+TICKET_SEVERITY: Final = {100: "Low", 200: "Medium", 300: "High", 400: "Critical", 500: "Blocker"}
+
+# On-hold reasons and resolution codes (MPC001-171 requirement 3). No column holds them until MPC001-172;
+# a transition records them in a structured comment.
+ON_HOLD_REASON: Final = {100: "customer", 200: "vendor", 300: "change", 400: "other"}
+RESOLUTION: Final = {
+    100: "fixed",
+    200: "workaround",
+    300: "duplicate",
+    400: "cannot reproduce",
+    500: "not a fault",
+    600: "withdrawn",
+}
 
 
 def label(codes: Mapping[int, str], value: Any) -> str | None:

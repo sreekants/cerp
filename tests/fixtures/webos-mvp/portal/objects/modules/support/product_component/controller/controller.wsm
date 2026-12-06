@@ -1,0 +1,12 @@
+<WebServiceManifest>	
+	<Description>Release Library</Description>	
+	<ClassID>A3A25F8F-FBC5-4108-9C6D-2D8CB83B64FD</ClassID>
+	<Type>Database.Table</Type>	
+	<Model>ProductComponent</Model>	
+	<ModelDefaults></ModelDefaults>
+	<DataSource>im</DataSource>	
+	<Preloaded>false</Preloaded>
+	<Relationships></Relationships>
+	<AccessPrivilege>Privilege=$Model$</AccessPrivilege>
+	<Aspect>cso:ODesk.Aspect</Aspect>
+</WebServiceManifest>
