@@ -17,7 +17,7 @@ process on one port. `--prefix` sets the URL path (the unit uses `/mcp/webos`, m
 ## Install on the web server
 
 ```
-cd ~/projects/cerp && uv sync --frozen
+cd $CERP_DIR && uv sync --frozen
 mkdir -p deploy/mcp-gateway/db   # copy im/pm/crm/cfm .s3db here
 sudo install -m 0644 deploy/mcp-gateway/mcp-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now mcp-gateway
